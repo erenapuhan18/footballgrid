@@ -899,6 +899,31 @@ button.ticket:active { transform: translate(4px, 4px); box-shadow: none; }
 .pc-list { margin: 0; font-size: 14px; font-weight: 650; }
 .pc-src { font-size: 13px; font-weight: 700; color: var(--ink-2); }
 
+/* Tahmin Düellosu */
+.duel-target { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 14px; }
+.duel-name { font-size: 24px; font-weight: 900; letter-spacing: -0.02em; }
+.duel-meta { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.duel-tag { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--card-2); font-size: 13px; font-weight: 700; }
+.duel-guess, .duel-reveal { display: flex; flex-direction: column; gap: 10px; padding: 16px; }
+.duel-prompt { margin: 0; font-size: 19px; font-weight: 850; }
+.duel-form { display: flex; align-items: center; gap: 8px; }
+.duel-input { flex: 1; font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; text-align: center; }
+.duel-unit { font-size: 14px; font-weight: 750; color: var(--ink-2); min-width: 44px; }
+.duel-wait { margin: 0; font-size: 14px; font-weight: 700; color: var(--accent); text-align: center; }
+.duel-actual { font-size: 28px; font-weight: 900; text-align: center; color: var(--accent); font-variant-numeric: tabular-nums; }
+.duel-actual span { font-size: 15px; font-weight: 700; color: var(--ink-2); }
+.duel-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.duel-rows li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); }
+.duel-rows li.exact { border-color: var(--accent); background: rgba(33, 224, 124, 0.1); }
+.duel-rows li.best { border-color: var(--yellow); background: rgba(255, 201, 60, 0.08); }
+.duel-rows .nick { font-weight: 750; flex: 1; }
+.duel-rows .dg { font-weight: 800; font-variant-numeric: tabular-nums; }
+.duel-rows .dp { font-weight: 900; color: var(--accent); min-width: 54px; text-align: right; font-variant-numeric: tabular-nums; }
+.duel-summary { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; }
+.duel-sum-item { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.025); font-size: 13px; }
+.duel-sum-q { font-weight: 750; margin-bottom: 3px; }
+.duel-sum-a { color: var(--ink-2); }
+
 @media (min-width: 720px) {
   #app { padding-top: 40px; }
 }

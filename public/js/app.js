@@ -5,6 +5,7 @@ import { Net } from './net.js';
 import { store } from './store.js';
 import { h, put, toast, modal, copyText, qrSvg, gridGlyph } from './ui.js';
 import { GameScreen } from './gameview.js';
+import { DuelScreen } from './duelview.js';
 
 const app = document.getElementById('app');
 const netbar = document.getElementById('net');
@@ -13,6 +14,7 @@ const MODE = {
   klasik: { name: 'Klasik', desc: 'Büyük kulüpler, ülkeler, ligler, kupalar, menajerler, jokerler' },
   hizli: { name: 'Hızlı', desc: '3×3 ızgara, az hamle, çabuk biter' },
   uzman: { name: 'Uzman', desc: 'Bütün kulüpler, mevkiler, zor başlıklar · hücre çalma' },
+  tahmin: { name: 'Tahmin Düellosu', desc: 'Rastgele yıldız oyuncu hakkında 5 soru · en yakın en çok puanı alır' },
 };
 const WIN = { line3: "3'leme", most: 'En çok hücre', points: 'Nadirlik puanı' };
 /* Izgarada çıkabilecek başlık türleri. Kulüp her zaman açık; kalanlar oda ayarlarında tek tek kapatılabilir.
@@ -68,6 +70,11 @@ const fine = () => matchMedia('(pointer: fine)').matches;
 
 /** Oda ayarlarının tek satırlık özeti. */
 function settingsText(s) {
+  if (s.mode === 'tahmin') {
+    const parts = [MODE.tahmin.name, `Soru başı ${Math.min(Math.max(s.turnTime, 15), 45)} sn`];
+    if (s.rounds > 1) parts.push(`${s.rounds} maçlık seri`);
+    return parts.join(' · ');
+  }
   const parts = [MODE[s.mode]?.name, s.style === 'race' ? `Aynı anda · ${s.matchTime / 60} dk` : `Sırayla · ${s.turnTime} sn`];
   if (s.capacity > 2 || s.win === 'points') parts.push(WIN[s.win]);
   if (s.rounds > 1) parts.push(`${s.rounds} maçlık seri`);
@@ -416,6 +423,7 @@ function SettingsForm(init = {}, { minCapacity = 2 } = {}) {
   const catSum = h('summary', { class: 'label' });
   const boxes = {};
   const update = () => {
+    const isDuel = st.mode === 'tahmin';
     const size = st.mode === 'hizli' || st.capacity === 2 ? 3 : st.capacity === 3 ? 4 : 5;
     const line = st.win === 'line3' || (st.capacity === 2 && st.win !== 'points');
     const tempo = st.style === 'race' ? `aynı anda, ${st.matchTime / 60} dk` : `sırayla, tur ${st.turnTime} sn`;
@@ -424,11 +432,18 @@ function SettingsForm(init = {}, { minCapacity = 2 } = {}) {
       : line
         ? 'yan yana 3 hücre kapan kazanır, üçleyen yoksa berabere'
         : 'en çok hücre kapan kazanır';
-    note.textContent = `${size}×${size} ızgara · ${rule} · ${tempo}${st.rounds > 1 ? ` · ${st.rounds} maçlık seri` : ''}`;
+    note.textContent = isDuel
+      ? `5 soruluk yakınlık düellosu · soru başı ${Math.min(Math.max(st.turnTime, 15), 45)} sn · en yakın tahminler kazanır${st.rounds > 1 ? ` · ${st.rounds} maçlık seri` : ''}`
+      : `${size}×${size} ızgara · ${rule} · ${tempo}${st.rounds > 1 ? ` · ${st.rounds} maçlık seri` : ''}`;
     // 2 kişide "en çok hücre" kapalı: ilk başlayan bir hücre fazla alır, bilgi eşitse otomatik kazanırdı
     for (const i of boxes.win.querySelectorAll('input')) i.disabled = st.capacity === 2 && i.value === 'most';
-    boxes.turnTime.hidden = st.style !== 'turn';
-    boxes.matchTime.hidden = st.style !== 'race';
+    boxes.style.hidden = isDuel;
+    boxes.win.hidden = isDuel;
+    boxes.hints.hidden = isDuel;
+    boxes.reuse.hidden = isDuel;
+    catBoxWrap.hidden = isDuel;
+    boxes.turnTime.hidden = !isDuel && st.style !== 'turn';
+    boxes.matchTime.hidden = isDuel || st.style !== 'race';
     for (const [key, box] of Object.entries(boxes)) for (const i of box.querySelectorAll('input')) i.checked = String(st[key]) === i.value;
     for (const r of Object.values(catRows)) r.sync();
     const shut = st.off.length;
@@ -474,6 +489,7 @@ function SettingsForm(init = {}, { minCapacity = 2 } = {}) {
     st.cats = on ? [...new Set([...st.cats, t])] : st.cats.filter((x) => x !== t);
     if (on) st.off = st.off.filter((k) => !k.startsWith(t + ':'));
   };
+  const catBoxWrap = h('details', { class: 'group cat-group' }, catSum, catBox, catNote); // uzun liste kapalı durur, isteyen açar
   const el = h('div', { class: 'settings-form' },
     group('Oyuncu sayısı', 'capacity', [2, 3, 4].map((n) => [n, `${n} Kişi`, null, n < minCapacity])),
     group('Oyun modu', 'mode', Object.entries(MODE).map(([k, m]) => [k, m.name, m.desc])),
@@ -495,7 +511,7 @@ function SettingsForm(init = {}, { minCapacity = 2 } = {}) {
     ]),
     group('İpucu', 'hints', [[true, 'Açık', 'Maç başına 1 ipucu'], [false, 'Kapalı', 'İpucu yok']]),
     group('Aynı futbolcu', 'reuse', [[false, 'Bir kez', 'Her futbolcu maçta bir kez'], [true, 'Tekrar olur', 'Birden çok hücrede kullanılabilir']]),
-    h('details', { class: 'group cat-group' }, catSum, catBox, catNote), // uzun liste kapalı durur, isteyen açar
+    catBoxWrap,
     note);
   update();
   return { el, get: () => ({ ...st }) };
@@ -986,7 +1002,7 @@ const SCREENS = {
   invite: InviteScreen,
   lobby: LobbyScreen,
   game: () =>
-    GameScreen({
+    (S.room?.game?.mode === 'tahmin' ? DuelScreen : GameScreen)({
       net,
       S,
       recordFor: (room) => S.records[`${room.code}:${room.round}`] || null,

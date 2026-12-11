@@ -6,6 +6,7 @@ import { fold, locative } from '../server/text.js';
 import { FootballDB } from '../server/db.js';
 import { makeGrid, MODES, trivial } from '../server/grid.js';
 import { Game, gameShape, linesFor } from '../server/game.js';
+import { DuelGame, duelPool, scoreGuesses } from '../server/duel.js';
 import { writeFixtureDb, sleep } from './helpers.mjs';
 
 const db = new FootballDB(writeFixtureDb(3));
@@ -466,4 +467,36 @@ test('maç: Uzman modda hücre çalınır ve kilitlenir', () => {
   assert.equal(g.cells[4].locked, true);
   assert.equal(g.answer(a, 4, answerFor(g, 4)?.i ?? 0).error, 'Bu hücre kilitli, çalınamaz.');
   g.dispose();
+});
+
+test('tahmin düellosu: adil puanlama ve oyun akışı', () => {
+  const q = { actual: 180, scale: 16, min: 155, max: 210 };
+  const scored = scoreGuesses(q, [
+    { pid: 'p1', guess: 180 },
+    { pid: 'p2', guess: 182 },
+    { pid: 'p3', guess: 205 },
+    { pid: 'p4', guess: null },
+  ]);
+  assert.equal(scored[0].pts, 150); // 100 yakınlık + 30 tam isabet + 20 en yakın
+  assert.equal(scored[1].pts, 98);  // round(100*(1-2/16))=88 + 10 ikinci en yakın
+  assert.equal(scored[2].pts, 0);
+  assert.equal(scored[3].pts, 0);
+
+  assert.ok(duelPool(db).length > 0);
+  const d = new DuelGame({
+    db,
+    players: [
+      { pid: 'a', nick: 'A', color: 'blue' },
+      { pid: 'b', nick: 'B', color: 'red' },
+    ],
+  });
+  d.start();
+  assert.equal(d.phase, 'guess');
+  const q0 = d.questions[0];
+  assert.equal(d.answer('a', 0, q0.actual).ok, true);
+  assert.match(d.answer('a', 0, q0.actual).error, /zaten tahmin/);
+  assert.equal(d.answer('b', 0, q0.actual + 2).ok, true);
+  assert.equal(d.phase, 'reveal');
+  assert.ok(d.players.get('a').points > d.players.get('b').points);
+  d.dispose();
 });

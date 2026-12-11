@@ -8,13 +8,14 @@ import { randomBytes } from 'node:crypto';
 import { makeCode, normalizeCode } from './codes.js';
 import { validateNick, sameNick, suggestNick } from './nickname.js';
 import { Game, gameShape } from './game.js';
+import { DuelGame } from './duel.js';
 import { makeGrid, CAT_TYPES, normCats, normOff } from './grid.js';
-import { playBotTurn, runRaceBot, pickBotName, BOT_LEVELS, DEFAULT_LEVEL } from './bots.js';
+import { playBotTurn, runRaceBot, playDuelBot, pickBotName, BOT_LEVELS, DEFAULT_LEVEL } from './bots.js';
 
 export const COLORS = ['blue', 'red', 'green', 'yellow'];
 export const SETTINGS = {
   capacity: [2, 3, 4],
-  mode: ['klasik', 'hizli', 'uzman'],
+  mode: ['klasik', 'hizli', 'uzman', 'tahmin'],
   turnTime: [15, 30, 45, 60],
   win: ['line3', 'most', 'points'],
   style: ['turn', 'race'],
@@ -474,46 +475,55 @@ export class RoomManager {
     room.stopBots();
     room.game?.dispose();
     const players = room.members.map((m) => ({ pid: m.pid, nick: m.nick, color: m.color, bot: m.bot, level: m.level }));
-    const { size } = gameShape(room.settings.mode, players.length, room.settings.win);
-    // Seçilen mod için ızgara çıkmazsa diğer modları dene; hiçbiri olmazsa sunucu çökmesin, oyuncular uyarılsın.
-    let grid = null;
-    for (const mode of [room.settings.mode, 'klasik', 'uzman']) {
-      try {
-        grid = makeGrid(this.db, mode, size, { avoid: room.avoidCats(), cats: room.settings.cats, off: room.settings.off });
-        break;
-      } catch {
-        /* sıradaki modu dene */
-      }
-    }
-    if (!grid) {
-      room.status = room.round ? 'finished' : 'lobby';
-      room.startsAt = null;
-      const narrowed = room.settings.off.length || room.settings.cats.length < CAT_TYPES.length;
-      this.event(room, {
-        kind: 'error',
-        message: narrowed
-          ? 'Açık kriterler bu ızgarayı kurmaya yetmedi — ayarlardan biraz kriter geri aç.'
-          : 'Bu oyuncu sayısı için ızgara üretilemedi, tekrar dene.',
-      });
-      return room.broadcast();
-    }
-    room.recentGrids.unshift([...grid.rows, ...grid.cols].map((c) => c.key));
-    room.recentGrids.length = Math.min(room.recentGrids.length, RECENT_GRIDS);
     const st = room.settings;
-    const game = new Game({
-      db: this.db, mode: st.mode, turnTime: st.turnTime, win: st.win, style: st.style, matchTime: st.matchTime,
-      hints: st.hints, reuse: st.reuse, players, grid,
-    });
+    let game;
+    if (st.mode === 'tahmin') {
+      game = new DuelGame({ db: this.db, turnTime: st.turnTime, players });
+      game.on('question', ({ qIdx, question }) => {
+        room.stopBots();
+        room.raceBots = room.members.filter((m) => m.bot).map((m) => playDuelBot(game, m.pid, qIdx, question));
+      });
+    } else {
+      const { size } = gameShape(st.mode, players.length, st.win);
+      // Seçilen mod için ızgara çıkmazsa diğer modları dene; hiçbiri olmazsa sunucu çökmesin, oyuncular uyarılsın.
+      let grid = null;
+      for (const mode of [st.mode, 'klasik', 'uzman']) {
+        try {
+          grid = makeGrid(this.db, mode, size, { avoid: room.avoidCats(), cats: st.cats, off: st.off });
+          break;
+        } catch {
+          /* sıradaki modu dene */
+        }
+      }
+      if (!grid) {
+        room.status = room.round ? 'finished' : 'lobby';
+        room.startsAt = null;
+        const narrowed = st.off.length || st.cats.length < CAT_TYPES.length;
+        this.event(room, {
+          kind: 'error',
+          message: narrowed
+            ? 'Açık kriterler bu ızgarayı kurmaya yetmedi — ayarlardan biraz kriter geri aç.'
+            : 'Bu oyuncu sayısı için ızgara üretilemedi, tekrar dene.',
+        });
+        return room.broadcast();
+      }
+      room.recentGrids.unshift([...grid.rows, ...grid.cols].map((c) => c.key));
+      room.recentGrids.length = Math.min(room.recentGrids.length, RECENT_GRIDS);
+      game = new Game({
+        db: this.db, mode: st.mode, turnTime: st.turnTime, win: st.win, style: st.style, matchTime: st.matchTime,
+        hints: st.hints, reuse: st.reuse, players, grid,
+      });
+      game.on('log', (entry) => this.event(room, { kind: 'log', entry }));
+      game.on('turn', (turn) => room.onTurn(turn));
+      game.on('race', () => {
+        room.raceBots = room.members.filter((m) => m.bot).map((m) => runRaceBot(game, m.pid));
+      });
+    }
     room.game = game;
     room.round++;
     room.status = 'playing';
     room.startsAt = null;
     game.on('change', () => room.broadcast());
-    game.on('log', (entry) => this.event(room, { kind: 'log', entry }));
-    game.on('turn', (turn) => room.onTurn(turn));
-    game.on('race', () => {
-      room.raceBots = room.members.filter((m) => m.bot).map((m) => runRaceBot(game, m.pid));
-    });
     game.on('end', (result) => {
       room.status = 'finished';
       // Turnuva: maçı kazanan seride bir puan alır (beraberlikte kimse almaz)

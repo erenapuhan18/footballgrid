@@ -113,3 +113,19 @@ export function runRaceBot(game, pid, rng = Math.random) {
   loop();
   return () => clearTimeout(timer);
 }
+
+/** Tahmin Düellosu'nda botun tahminini gönderir; iptal fonksiyonu döner. */
+export function playDuelBot(game, pid, qIdx, q, rng = Math.random) {
+  const L = levelOf(game, pid);
+  // Kolay bot daha geniş sapma, zor bot daha yakın tahmin yapar
+  const spread = (1 - L.skill) * q.scale * 1.1 + 1;
+  const raw = Math.round(q.actual + (rng() * 2 - 1) * spread);
+  const guess = Math.min(q.max, Math.max(q.min, raw));
+  const delay = Math.min(game.questionMs - 1000, 1800 + rng() * 4500);
+  const timer = setTimeout(() => {
+    if (!game.over && game.phase === 'guess' && game.qIdx === qIdx) {
+      game.answer(pid, qIdx, guess);
+    }
+  }, delay);
+  return () => clearTimeout(timer);
+}
