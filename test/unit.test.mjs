@@ -278,7 +278,8 @@ test('maç şekli: oyuncu sayısı, mod ve kazanma kuralına göre', () => {
   assert.equal(gameShape('klasik', 3).size, 4);
   assert.equal(gameShape('klasik', 3, 'line3').lineWin, true);
   assert.equal(gameShape('klasik', 3, 'most').lineWin, false);
-  assert.equal(gameShape('klasik', 4).maxTurns, 28);
+  assert.equal(gameShape('klasik', 4).size, 5);
+  assert.equal(gameShape('klasik', 4).maxTurns, 40);
   assert.equal(gameShape('hizli', 4).size, 3);
   assert.equal(gameShape('uzman', 2).steal, true);
   assert.equal(linesFor(3, 3).length, 8);

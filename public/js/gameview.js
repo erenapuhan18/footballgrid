@@ -34,7 +34,28 @@ export function GameScreen(ctx) {
 
   let localSel = null; // benim seçtiğim hücre (sunucu onayından önce de geçerli)
   let lastTurnNo = null;
-  let hint = null; // { cell, text }
+  // Kullanılan ipucu maç boyunca (sonraki hamlelerde, sayfa yenilense bile) görünsün: cihazda saklanır
+  const hintKey = () => `fg.hint.${room.code}.${room.round}`;
+  const loadHint = () => {
+    try {
+      return JSON.parse(localStorage.getItem(hintKey())) || null;
+    } catch {
+      return null;
+    }
+  };
+  const saveHint = (x) => {
+    try {
+      for (let k = localStorage.length - 1; k >= 0; k--) {
+        const key = localStorage.key(k);
+        if (key?.startsWith('fg.hint.') && key !== hintKey()) localStorage.removeItem(key); // eski maçların ipuçları
+      }
+      localStorage.setItem(hintKey(), JSON.stringify(x));
+    } catch {
+      /* depolama kapalı: ipucu yalnız bu sayfa açıkken kalır */
+    }
+  };
+  let hint = loadHint(); // { cell, text }
+  let hintFor = hintKey();
   let cdTimer = null;
   let raf = 0;
   const anim = new Map();
@@ -97,8 +118,10 @@ export function GameScreen(ctx) {
     race ? null : h('button', { class: 'btn small', on: { click: doPass } }, 'PAS GEÇ'));
   const feed = h('ul', { class: 'feed', 'aria-live': 'polite' });
   const results = h('div', { class: 'results', hidden: true });
+  // Kullanılmış ipucunun kalıcı notu: sıra geçse de ızgaranın altında durur
+  const hintNote = h('p', { class: 'hintbox hintnote', hidden: true });
 
-  const el = h('section', { class: 'screen game' }, header, board, banner, gridEl, pickBar, panel, feed, results);
+  const el = h('section', { class: 'screen game' }, header, board, banner, gridEl, hintNote, pickBar, panel, feed, results);
 
   /* ── arama */
   let items = [];
@@ -245,6 +268,7 @@ export function GameScreen(ctx) {
         x.age ? `${x.age} yaşında` : null,
       ].filter(Boolean);
       hint = { cell, text: `💡 ${x.recent ? 'Yakın dönemden' : 'Olası'} bir cevap: ${bits.join(' · ')}` };
+      saveHint(hint);
       update(room);
       input.focus();
     } catch (e) {
@@ -410,6 +434,10 @@ export function GameScreen(ctx) {
     room = next;
     g = next.game;
     if (!g) return;
+    if (hintFor !== hintKey()) {
+      hintFor = hintKey(); // rövanşta (yeni tur) önceki maçın ipucu taşınmasın
+      hint = loadHint();
+    }
     const my = me();
     const meP = player(my);
     const t = g.turn;
@@ -417,8 +445,7 @@ export function GameScreen(ctx) {
 
     if (!race && (t?.no ?? null) !== lastTurnNo) {
       lastTurnNo = t?.no ?? null;
-      resetSel();
-      hint = null;
+      resetSel(); // ipucu silinmez: maç boyunca görünür kalır
     }
     if (race && localSel !== null && !takeableFor(localSel)) {
       const c = g.cells[localSel];
@@ -457,15 +484,24 @@ export function GameScreen(ctx) {
     g.cells.forEach((c, i) => {
       const cell = cells[i];
       const owner = c.owner ? player(c.owner) : null;
-      const key = `${c.owner}|${c.name}|${c.locked}`;
+      // Maç bitince boş kalan hücrede öğrenmek için 1-2 uygun futbolcu adı
+      const learn = g.over && !c.owner ? (g.result?.answers?.[i]?.alts || []).slice(0, 2).map((x) => x.name) : [];
+      const hinted = !g.over && !c.owner && hint?.cell === i;
+      const key = `${c.owner}|${c.name}|${c.locked}|${learn.join(',')}|${hinted}`;
       if (cell._key !== key) {
         cell._key = key;
         cell.dataset.color = owner?.color || '';
         cell.classList.toggle('owned', !!c.owner);
+        cell.classList.toggle('learn', learn.length > 0);
         put(cell,
-          c.owner ? fit(h('span', { class: 'name' }, c.name), c.name) : h('span', { class: 'slot' }, String(i + 1)),
-          c.locked ? h('span', { class: 'lock', 'aria-hidden': 'true' }, '🔒') : null);
-        cell.setAttribute('aria-label', `${cellName(i)}${c.owner ? ` — ${c.name}, ${owner?.nick || ''}` : ''}`);
+          c.owner
+            ? fit(h('span', { class: 'name' }, c.name), c.name)
+            : learn.length
+              ? h('span', { class: 'learn-names' }, ...learn.map((n) => h('span', {}, n)))
+              : h('span', { class: 'slot' }, String(i + 1)),
+          c.locked ? h('span', { class: 'lock', 'aria-hidden': 'true' }, '🔒') : null,
+          hinted ? h('span', { class: 'hintmark', title: 'İpucu aldığın hücre', 'aria-hidden': 'true' }, '💡') : null);
+        cell.setAttribute('aria-label', `${cellName(i)}${c.owner ? ` — ${c.name}, ${owner?.nick || ''}` : learn.length ? ` — boş kaldı, örnek: ${learn.join(', ')}` : ''}`);
       }
       const takeable = playing && cd <= 0 && takeableFor(i);
       cell.classList.toggle('takeable', takeable);
@@ -490,6 +526,12 @@ export function GameScreen(ctx) {
       panel.hidden = true;
       pickBar.hidden = !playing || cd > 0;
     }
+
+    // Kalıcı ipucu notu: hücre boş olduğu sürece görünür (cevap paneli o hücrede açıkken orada zaten yazıyor)
+    const hc = hint && Number.isInteger(hint.cell) ? g.cells[hint.cell] : null;
+    const showNote = !!hc && !g.over && !hc.owner && !(!panel.hidden && sel === hint.cell);
+    hintNote.hidden = !showNote;
+    if (showNote) hintNote.textContent = `${hint.text} — ${cellName(hint.cell)}`;
 
     renderFeed();
     if (g.over && g.result) renderResults();

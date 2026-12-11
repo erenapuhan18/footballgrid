@@ -175,14 +175,14 @@ test('eşleştirme: bekleme süresi dolunca botlarla başlar, botlar oynar', asy
   assert.ok(['correct', 'wrong', 'pass', 'steal'].includes(botMove.entry.kind));
 });
 
-test("kazanma şekli: 3 kişide varsayılan 3'leme, 4 kişide en çok hücre, seçim korunur", async () => {
+test("kazanma şekli: 3 ve 4 kişide varsayılan 3'leme, seçim korunur", async () => {
   const a = await client();
   await a.req('room/create', { nick: 'Üçlü', capacity: 3 });
   assert.equal((await a.room((r) => r.settings.capacity === 3)).settings.win, 'line3');
   await a.req('room/create', { nick: 'Dörtlü', capacity: 4 });
-  assert.equal((await a.room((r) => r.settings.capacity === 4)).settings.win, 'most');
-  await a.req('room/create', { nick: 'Seçen', capacity: 4, win: 'line3' });
-  assert.equal((await a.room((r) => r.members[0]?.nick === 'Seçen')).settings.win, 'line3');
+  assert.equal((await a.room((r) => r.settings.capacity === 4)).settings.win, 'line3');
+  await a.req('room/create', { nick: 'Seçen', capacity: 4, win: 'most' });
+  assert.equal((await a.room((r) => r.members[0]?.nick === 'Seçen')).settings.win, 'most');
 });
 
 test('ayarlar: host lobide değiştirir; ipucu ve oyuncu kartı uçları', async () => {

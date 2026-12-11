@@ -692,6 +692,22 @@ button.ticket:active { transform: translate(4px, 4px); box-shadow: none; }
   text-transform: uppercase;
 }
 .cell .lock { position: absolute; right: 3px; bottom: 2px; font-size: 11px; }
+/* Maç sonu: boş kalan hücrede öğrenmek için örnek cevaplar */
+.cell.learn { border-style: dashed; border-color: rgba(255, 201, 60, 0.45); background: rgba(255, 201, 60, 0.06); cursor: pointer; }
+.cell .learn-names {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 100%;
+  text-align: center;
+  font-size: clamp(7.5px, 9cqi, 11px);
+  font-weight: 700;
+  line-height: 1.05;
+  color: rgba(255, 220, 130, 0.92);
+}
+.cell .learn-names span { overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.cell .hintmark { position: absolute; right: 3px; top: 2px; font-size: 11px; }
+.hintnote { margin-top: 8px; }
 .cell.owned.takeable { cursor: pointer; }
 .cell.owned.takeable::before {
   content: "ÇAL";
