@@ -45,7 +45,7 @@ test('oda: oluştur, küçük harfli kodla katıl, aynı ad önerisi, dolu/bulun
   const r1 = await host.room((r) => r.code === code);
   assert.equal(r1.hostPid, host.hello.pid);
   assert.deepEqual(r1.settings, {
-    capacity: 3, mode: 'klasik', turnTime: 30, win: 'line3', style: 'turn', matchTime: 180, rounds: 1, hints: true, reuse: false,
+    capacity: 3, mode: 'klasik', turnTime: 30, win: 'line3', style: 'turn', matchTime: 180, rounds: 1, duelCount: 5, hints: true, reuse: false, teams: false, suddenDeath: false,
     cats: ['nat', 'lg', 'cup', 'mgr', 'mate', 'wild', 'ht', 'pos'],
     off: [],
   });

@@ -10,7 +10,7 @@ import { validateNick, sameNick, suggestNick } from './nickname.js';
 import { Game, gameShape } from './game.js';
 import { DuelGame } from './duel.js';
 import { makeGrid, CAT_TYPES, normCats, normOff } from './grid.js';
-import { playBotTurn, runRaceBot, playDuelBot, pickBotName, BOT_LEVELS, DEFAULT_LEVEL } from './bots.js';
+import { playBotTurn, runRaceBot, playDuelBot, playSuddenBot, pickBotName, BOT_LEVELS, DEFAULT_LEVEL } from './bots.js';
 
 export const COLORS = ['blue', 'red', 'green', 'yellow'];
 export const SETTINGS = {
@@ -21,6 +21,7 @@ export const SETTINGS = {
   style: ['turn', 'race'],
   matchTime: [60, 120, 180, 300],
   rounds: [1, 3, 5], // turnuva: kaç maçlık seri
+  duelCount: [5, 6, 7], // tahmin düellosu: soru sayısı
   cats: CAT_TYPES, // ızgarada hangi başlık türleri çıkabilir (kulüp her zaman var)
 };
 /** Hızlı maç: sırayla, 3 kişide 3'leme, 4 kişide en çok hücre, ipucu açık, aynı futbolcu bir kez. */
@@ -56,10 +57,13 @@ function normSettings(s = {}, db = null) {
     // 2 kişide 3'leme ya da nadirlik puanı; 3 kişide varsayılan 3'leme, 4 kişide en çok hücre
     win: capacity === 2 ? (s.win === 'points' ? 'points' : 'line3') : SETTINGS.win.includes(s.win) ? s.win : 'line3',
     rounds: num(s.rounds, SETTINGS.rounds, 1),
+    duelCount: num(s.duelCount, SETTINGS.duelCount, 5),
     style: SETTINGS.style.includes(s.style) ? s.style : 'turn',
     matchTime: num(s.matchTime, SETTINGS.matchTime, 180),
     hints: s.hints === undefined ? true : s.hints === true || s.hints === 'true',
     reuse: s.reuse === true || s.reuse === 'true',
+    teams: capacity === 4 && (s.teams === true || s.teams === 'true'),
+    suddenDeath: s.suddenDeath === true || s.suddenDeath === 'true',
     cats: normCats(s.cats),
     off: normOff(s.off, db?.catByKey), // tek tek kapatılmış başlıklar ("mgr:Q310623", "cup:uecl"…)
   };
@@ -478,7 +482,7 @@ export class RoomManager {
     const st = room.settings;
     let game;
     if (st.mode === 'tahmin') {
-      game = new DuelGame({ db: this.db, turnTime: st.turnTime, players });
+      game = new DuelGame({ db: this.db, turnTime: st.turnTime, questionCount: st.duelCount, players });
       game.on('question', ({ qIdx, question }) => {
         room.stopBots();
         room.raceBots = room.members.filter((m) => m.bot).map((m) => playDuelBot(game, m.pid, qIdx, question));
@@ -511,12 +515,18 @@ export class RoomManager {
       room.recentGrids.length = Math.min(room.recentGrids.length, RECENT_GRIDS);
       game = new Game({
         db: this.db, mode: st.mode, turnTime: st.turnTime, win: st.win, style: st.style, matchTime: st.matchTime,
-        hints: st.hints, reuse: st.reuse, players, grid,
+        hints: st.hints, reuse: st.reuse, teams: st.teams, suddenDeath: st.suddenDeath, players, grid,
       });
       game.on('log', (entry) => this.event(room, { kind: 'log', entry }));
       game.on('turn', (turn) => room.onTurn(turn));
       game.on('race', () => {
         room.raceBots = room.members.filter((m) => m.bot).map((m) => runRaceBot(game, m.pid));
+      });
+      game.on('sudden', (sd) => {
+        room.stopBots();
+        room.raceBots = room.members
+          .filter((m) => m.bot && sd.contenders.includes(m.pid))
+          .map((m) => playSuddenBot(game, m.pid, sd.cell));
       });
     }
     room.game = game;

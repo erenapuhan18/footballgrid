@@ -495,8 +495,52 @@ test('tahmin düellosu: adil puanlama ve oyun akışı', () => {
   const q0 = d.questions[0];
   assert.equal(d.answer('a', 0, q0.actual).ok, true);
   assert.match(d.answer('a', 0, q0.actual).error, /zaten tahmin/);
-  assert.equal(d.answer('b', 0, q0.actual + 2).ok, true);
+  const altGuess = q0.actual + 1 <= q0.max ? q0.actual + 1 : q0.actual - 1;
+  assert.equal(d.answer('b', 0, altGuess).ok, true);
   assert.equal(d.phase, 'reveal');
   assert.ok(d.players.get('a').points > d.players.get('b').points);
   d.dispose();
+});
+
+test('maç: en nadir cevap, 2v2 takım modu ve ani ölüm', () => {
+  // 2v2 takım modu: ilk 2 oyuncu Mavi (A), son 2 Kırmızı (B)
+  const grid = makeGrid(db, 'klasik', 5, { rng: () => 0.3 });
+  const tGame = new Game({
+    db, mode: 'klasik', teams: true, grid,
+    players: [
+      { pid: 'a1', nick: 'A1', color: 'blue' },
+      { pid: 'a2', nick: 'A2', color: 'red' },
+      { pid: 'b1', nick: 'B1', color: 'green' },
+      { pid: 'b2', nick: 'B2', color: 'yellow' },
+    ],
+  });
+  tGame.start();
+  assert.equal(tGame.teamMode, true);
+  assert.equal(tGame.players.get('a2').color, 'blue');
+  assert.equal(tGame.players.get('b1').color, 'red');
+  tGame.end('turns');
+  tGame.dispose();
+
+  // Ani ölüm + en nadir cevap
+  const g2 = new Game({
+    db, mode: 'hizli', suddenDeath: true,
+    grid: makeGrid(db, 'hizli', 3, { rng: () => 0.2 }),
+    players: [
+      { pid: 'p1', nick: 'P1', color: 'blue' },
+      { pid: 'p2', nick: 'P2', color: 'red' },
+    ],
+  });
+  g2.start();
+  const c0 = answerFor(g2, 0);
+  g2.answer(g2.turn.pid, 0, c0.i);
+  g2.end('turns'); // beraberlik -> ani ölüme geçer
+  assert.equal(g2.over, false);
+  assert.ok(g2.sd && Number.isInteger(g2.sd.cell));
+  const sdAns = answerFor(g2, g2.sd.cell);
+  g2.answer('p2', g2.sd.cell, sdAns.i);
+  assert.equal(g2.over, true);
+  assert.equal(g2.result.reason, 'sudden');
+  assert.deepEqual(g2.result.winners, ['p2']);
+  assert.ok(g2.result.rarest && g2.result.rarest.name);
+  g2.dispose();
 });

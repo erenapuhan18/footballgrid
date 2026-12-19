@@ -3,8 +3,13 @@
    Süre dolunca veya herkes gönderince gerçek değer açılır ve yakınlığa göre adil puan verilir. */
 
 import { EventEmitter } from 'node:events';
+import { readFileSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 export const REVEAL_MS = 4200;
+
+const STATS_FILE = fileURLToPath(new URL('./data/duel-stats.json', import.meta.url));
+const EXTRA_STATS = existsSync(STATS_FILE) ? JSON.parse(readFileSync(STATS_FILE, 'utf8')) : {};
 
 function shuffle(a, rng) {
   for (let i = a.length - 1; i > 0; i--) {
@@ -23,64 +28,100 @@ export function duelPool(db) {
   return db.players.filter((p) => p.by > 0);
 }
 
-/** Seçilen futbolcu için mevcut verilerden soru listesi üretir. */
-export function buildQuestions(db, p, rng = Math.random) {
+function popcount(x) {
+  x -= (x >>> 1) & 0x55555555;
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+/** Seçilen futbolcu için mevcut verilerden çeşitli soru listesi üretir. */
+export function buildQuestions(db, p, count = 5, rng = Math.random) {
   const year = new Date().getFullYear();
   const stints = p.st || [];
   const qs = [];
 
   if (p.by > 0) {
+    // Aynı maçta hem yaş hem doğum yılı sorulmasın diye aynı grup ('age')
     qs.push({
-      id: 'age',
+      id: 'age', group: 'age',
       prompt: 'Şu an kaç yaşında?',
-      unit: 'yaş',
-      min: 16,
-      max: 55,
-      scale: 12,
-      actual: year - p.by,
+      unit: 'yaş', min: 16, max: 55, scale: 12, actual: year - p.by,
+    });
+    qs.push({
+      id: 'birthYear', group: 'age',
+      prompt: 'Hangi yılda doğdu?',
+      unit: 'yılı', min: 1975, max: 2008, scale: 12, actual: p.by,
     });
   }
   if (p.ht > 0) {
     qs.push({
       id: 'height',
       prompt: 'Boyu kaç cm?',
-      unit: 'cm',
-      min: 155,
-      max: 210,
-      scale: 16,
-      actual: p.ht,
+      unit: 'cm', min: 155, max: 210, scale: 16, actual: p.ht,
     });
   }
   if (stints.length > 0) {
     qs.push({
-      id: 'stints',
+      id: 'stints', group: 'clubs',
       prompt: 'Kariyerinde kaç farklı kulüp/dönemde oynadı?',
-      unit: 'dönem',
-      min: 1,
-      max: 25,
-      scale: 7,
-      actual: stints.length,
+      unit: 'dönem', min: 1, max: 25, scale: 7, actual: stints.length,
     });
+    if (p.clubs?.length > 0) {
+      qs.push({
+        id: 'clubs', group: 'clubs',
+        prompt: 'Kariyerinde toplam kaç farklı kulüpte forma giydi?',
+        unit: 'kulüp', min: 1, max: 25, scale: 7, actual: p.clubs.length,
+      });
+    }
     const longest = Math.max(...stints.map(([, f, t]) => Math.max(1, (t || year) - f + 1)));
     qs.push({
       id: 'longest',
       prompt: 'Tek kulüpte aralıksız en uzun kaç yıl kaldı?',
-      unit: 'yıl',
-      min: 1,
-      max: 25,
-      scale: 8,
-      actual: longest,
+      unit: 'yıl', min: 1, max: 25, scale: 8, actual: longest,
     });
-    const debut = stints[0]?.[1] && p.by ? stints[0][1] - p.by : 0;
-    if (debut >= 15 && debut <= 26) {
+    const firstFrom = stints[0]?.[1] || 0;
+    const lastStint = stints[stints.length - 1];
+    const lastTo = lastStint?.[2] || year;
+    if (firstFrom > 1990) {
       qs.push({
-        id: 'debut',
-        prompt: 'İlk profesyonel kulübüne kaç yaşında girdi?',
-        unit: 'yaş',
-        min: 15,
-        max: 28,
-        scale: 6,
-        actual: debut,
+        id: 'debutYear', group: 'debut',
+        prompt: 'İlk profesyonel kulübüne hangi yıl çıktı?',
+        unit: 'yılı', min: 1990, max: year, scale: 10, actual: firstFrom,
+      });
+      if (p.by) {
+        const debut = firstFrom - p.by;
+        if (debut >= 15 && debut <= 26) {
+          qs.push({
+            id: 'debut', group: 'debut',
+            prompt: 'İlk profesyonel kulübüne kaç yaşında girdi?',
+            unit: 'yaş', min: 15, max: 28, scale: 6, actual: debut,
+          });
+        }
+      }
+      const span = Math.max(1, lastTo - firstFrom + 1);
+      qs.push({
+        id: 'span',
+        prompt: 'İlk kulübünden son yılına kadar aktif kariyeri kaç yıl sürdü?',
+        unit: 'yıl', min: 1, max: 30, scale: 8, actual: span,
+      });
+      const firstLen = Math.max(1, (stints[0][2] || year) - firstFrom + 1);
+      qs.push({
+        id: 'firstLen',
+        prompt: 'İlk kulübünde kaç yıl kaldı?',
+        unit: 'yıl', min: 1, max: 25, scale: 7, actual: firstLen,
+      });
+    }
+    if (stints.length >= 2 && lastStint?.[1] > 1995) {
+      qs.push({
+        id: 'lastTransfer',
+        prompt: 'Son kulübüne hangi yıl transfer oldu?',
+        unit: 'yılı', min: 1995, max: year, scale: 8, actual: lastStint[1],
+      });
+      const lastLen = Math.max(1, lastTo - lastStint[1] + 1);
+      qs.push({
+        id: 'lastLen',
+        prompt: 'Son kulübünde kaç yıl geçirdi?',
+        unit: 'yıl', min: 1, max: 20, scale: 6, actual: lastLen,
       });
     }
   }
@@ -88,40 +129,97 @@ export function buildQuestions(db, p, rng = Math.random) {
     qs.push({
       id: 'leagues',
       prompt: 'Kayıtlı kaç farklı ligde forma giydi?',
-      unit: 'lig',
-      min: 1,
-      max: 12,
-      scale: 4,
-      actual: p.leagues.length,
+      unit: 'lig', min: 1, max: 12, scale: 4, actual: p.leagues.length,
     });
   }
   if (p.cups?.length > 0) {
     qs.push({
       id: 'cups',
       prompt: 'Büyük kupa/lig şampiyonluklarından kaç farklısını kazandı?',
-      unit: 'kupa',
-      min: 0,
-      max: 15,
-      scale: 5,
-      actual: p.cups.length,
+      unit: 'kupa', min: 0, max: 15, scale: 5, actual: p.cups.length,
     });
   }
   if (p.mgrs?.length > 0) {
     qs.push({
       id: 'mgrs',
       prompt: 'Sistemdeki ünlü teknik direktörlerden kaçıyla çalıştı?',
-      unit: 'hoca',
-      min: 0,
-      max: 15,
-      scale: 5,
-      actual: p.mgrs.length,
+      unit: 'hoca', min: 0, max: 15, scale: 5, actual: p.mgrs.length,
+    });
+  }
+  if (p.mates?.length > 0) {
+    qs.push({
+      id: 'mates',
+      prompt: 'Sistemdeki yıldız takım arkadaşlarından kaçıyla aynı takımda oynadı?',
+      unit: 'oyuncu', min: 0, max: 40, scale: 10, actual: p.mates.length,
+    });
+  }
+  const posCnt = popcount(p.pos || 0);
+  if (posCnt > 0) {
+    qs.push({
+      id: 'posCount',
+      prompt: 'Veritabanında kaç farklı mevkide kayıtlı?',
+      unit: 'mevki', min: 1, max: 4, scale: 3, actual: posCnt,
     });
   }
 
-  // En temel 3 soru başta, kalanlar karıştırılıp toplam 5 soruya tamamlanır
-  const core = qs.filter((q) => q.id === 'age' || q.id === 'height' || q.id === 'stints');
-  const extra = shuffle(qs.filter((q) => q.id !== 'age' && q.id !== 'height' && q.id !== 'stints'), rng);
-  return [...core, ...extra].slice(0, 5);
+  // Wikipedia + Wikidata ekstra verileri (yalnız verisi olan oyuncuya çıkar)
+  const ex = EXTRA_STATS[p.qid];
+  if (ex) {
+    const isPureGK = posCnt === 1 && (db.byType?.pos || []).some((c) => c?.name === 'Kaleci' && db.matches(p, c));
+    if (Number.isInteger(ex.caps)) {
+      qs.push({
+        id: 'caps',
+        prompt: 'Kariyerinde toplam kaç kulüp maçına çıktı?',
+        unit: 'maç', min: 0, max: 1300, scale: 180, actual: ex.caps,
+      });
+    }
+    if (Number.isInteger(ex.goals) && !isPureGK) {
+      qs.push({
+        id: 'goals',
+        prompt: 'Kariyerinde toplam kaç kulüp golü attı?',
+        unit: 'gol', min: 0, max: 1000, scale: 90, actual: ex.goals,
+      });
+    }
+    if (Number.isInteger(ex.natCaps)) {
+      qs.push({
+        id: 'natCaps',
+        prompt: "A Milli Takım'da kaç maça çıktı?",
+        unit: 'maç', min: 1, max: 250, scale: 35, actual: ex.natCaps,
+      });
+    }
+    if (Number.isInteger(ex.natGoals) && !isPureGK) {
+      qs.push({
+        id: 'natGoals',
+        prompt: "A Milli Takım'da kaç gol attı?",
+        unit: 'gol', min: 0, max: 160, scale: 20, actual: ex.natGoals,
+      });
+    }
+    if (Number.isInteger(ex.kg) && ex.kg > 0) {
+      qs.push({
+        id: 'kg',
+        prompt: 'Kilosu kaç kg?',
+        unit: 'kg', min: 50, max: 115, scale: 14, actual: ex.kg,
+      });
+    }
+    if (Number.isInteger(ex.awards) && ex.awards > 0) {
+      qs.push({
+        id: 'awards',
+        prompt: 'Kayıtlı bireysel/özel ödüllerden kaç tane kazandı?',
+        unit: 'ödül', min: 1, max: 80, scale: 8, actual: ex.awards,
+      });
+    }
+  }
+
+  // Her maç farklı sorular gelsin: karıştır ve aynı gruptan en fazla 1 soru al
+  const picked = [];
+  const usedGroups = new Set();
+  for (const q of shuffle(qs, rng)) {
+    if (q.group && usedGroups.has(q.group)) continue;
+    if (q.group) usedGroups.add(q.group);
+    picked.push(q);
+    if (picked.length >= count) break;
+  }
+  return picked;
 }
 
 /** Adil puanlama: yakınlık (0-100) + en yakın sıra bonusu (+20 / +10) + tam isabet (+30). */
@@ -147,7 +245,7 @@ export function scoreGuesses(q, guesses) {
 }
 
 export class DuelGame extends EventEmitter {
-  constructor({ db, turnTime = 30, players, rng = Math.random }) {
+  constructor({ db, turnTime = 30, questionCount = 5, players, rng = Math.random }) {
     super();
     this.db = db;
     this.mode = 'tahmin';
@@ -156,7 +254,7 @@ export class DuelGame extends EventEmitter {
 
     const pool = duelPool(db);
     this.target = pool[Math.floor(rng() * pool.length)];
-    this.questions = buildQuestions(db, this.target, rng);
+    this.questions = buildQuestions(db, this.target, Math.min(7, Math.max(5, Number(questionCount) || 5)), rng);
     this.players = new Map(
       players.map((p) => [
         p.pid,

@@ -129,3 +129,14 @@ export function playDuelBot(game, pid, qIdx, q, rng = Math.random) {
   }, delay);
   return () => clearTimeout(timer);
 }
+
+/** Ani ölümde botun tek hücreye cevap denemesi. */
+export function playSuddenBot(game, pid, cell, rng = Math.random) {
+  const L = levelOf(game, pid);
+  const timer = setTimeout(() => {
+    if (!game.over && game.sd && game.sd.cell === cell) {
+      attempt(game, pid, cell, rng, L);
+    }
+  }, 1500 + rng() * (L.think[0] * 0.9));
+  return () => clearTimeout(timer);
+}

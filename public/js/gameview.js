@@ -8,6 +8,8 @@ const REASON = {
   full: 'Bütün hücreler doldu.',
   turns: 'Hamle hakları bitti.',
   time: 'Süre doldu.',
+  sudden: 'Ani ölüm hücresi bilindi!',
+  sudden_timeout: 'Ani ölümde süre doldu.',
   forfeit: 'Rakip maçtan ayrıldı.',
 };
 const MODE_NAME = { klasik: 'Klasik', hizli: 'Hızlı', uzman: 'Uzman' };
@@ -66,13 +68,16 @@ export function GameScreen(ctx) {
   const cellName = (i) => `${label(g.rows[Math.floor(i / size)])} × ${label(g.cols[i % size])}`;
   const takeableFor = (i) => {
     const c = g.cells[i];
-    return !c.owner || (g.steal && c.owner !== me() && !c.locked);
+    if (!c.owner) return true;
+    if (!g.steal || c.locked || c.owner === me()) return false;
+    if (g.teamMode && player(c.owner)?.team === player(me())?.team) return false;
+    return true;
   };
-  const penalty = () => (race ? Math.max(0, (player(me())?.cooldownUntil || 0) - net.now()) : 0);
+  const penalty = () => (race || g.sd ? Math.max(0, (player(me())?.cooldownUntil || 0) - net.now()) : 0);
 
   /* ── üst şerit, skor, sıra */
   const turnNo = h('span', { class: 'gturn' });
-  const chip = [MODE_NAME[g.mode] || g.mode, race ? 'Aynı anda' : null, g.lineWin && g.players.length > 2 ? "3'leme" : null].filter(Boolean).join(' · ');
+  const chip = [MODE_NAME[g.mode] || g.mode, g.teamMode ? '2v2 Takım' : null, race ? 'Aynı anda' : null, g.lineWin && g.players.length > 2 ? "3'leme" : null].filter(Boolean).join(' · ');
   const header = h('div', { class: 'gbar' },
     h('button', { class: 'icon-btn', title: 'Maçtan çık', 'aria-label': 'Maçtan çık', on: { click: confirmLeave } }, '✕'),
     h('span', { class: 'gcode' }, 'ODA ', h('b', {}, room.code)),
@@ -192,6 +197,7 @@ export function GameScreen(ctx) {
 
   function canPlayNow() {
     if (g.over) return false;
+    if (g.sd) return g.sd.contenders.includes(me()) && penalty() <= 0;
     if (race) return !!player(me()) && !player(me()).left && penalty() <= 0;
     return g.turn?.pid === me();
   }
@@ -342,6 +348,7 @@ export function GameScreen(ctx) {
       case 'pass': return `⏭ ${e.nick} pas geçti`;
       case 'timeout': return `⏱ ${e.nick}: süre doldu`;
       case 'hint': return `💡 ${e.nick} ipucu kullandı`;
+      case 'sudden': return `⚡ ANİ ÖLÜM! ${where}`;
       case 'left': return `🚪 ${e.nick} maçtan ayrıldı`;
       default: return '';
     }
@@ -384,7 +391,11 @@ export function GameScreen(ctx) {
     const isHost = room.hostPid === my;
     const won = r.winners.includes(my);
     const winner = r.winners.length === 1 ? r.standings.find((p) => p.pid === r.winners[0]) : null;
-    const title = r.draw ? 'Berabere' : won ? 'Kazandın!' : `${winner?.nick ?? ''} kazandı`;
+    const title = r.draw
+      ? 'Berabere'
+      : r.teamMode
+        ? won ? 'Takımın Kazandı!' : 'Rakip Takım Kazandı'
+        : won ? 'Kazandın!' : `${winner?.nick ?? ''} kazandı`;
     const row = [];
     if (room.quick) row.push(h('button', { class: 'btn', on: { click: () => ctx.requeue(room.settings.capacity) } }, 'YENİ RAKİP BUL'));
     row.push(h('button', { class: 'btn', on: { click: () => ctx.leave() } }, 'ANA SAYFA'));
@@ -414,6 +425,12 @@ export function GameScreen(ctx) {
       rec
         ? h('p', { class: 'elo' }, 'ELO ', h('b', {}, String(rec.stats.elo)), ' ', h('span', { class: rec.delta >= 0 ? 'up' : 'down' }, `${rec.delta >= 0 ? '+' : ''}${rec.delta}`))
         : null,
+      r.rarest
+        ? h('button', { class: 'rarest-card', on: { click: () => openCard(r.rarest.fid) } },
+            h('span', { class: 'label' }, '💎 MAÇIN EN NADİR CEVABI'),
+            h('b', {}, r.rarest.name),
+            h('small', {}, `${r.rarest.nick} · ${cellName(r.rarest.cell)} · ${r.rarest.rarity} nadirlik puanı`))
+        : null,
       h('p', { class: 'hint center' }, 'Hücrelere dokun: oyuncu kartı ve diğer olası cevaplar.'),
       room.status === 'finished'
         ? isHost
@@ -441,22 +458,22 @@ export function GameScreen(ctx) {
     const my = me();
     const meP = player(my);
     const t = g.turn;
-    const playing = !g.over && (race ? !!meP && !meP.left : !!t && t.pid === my);
+    const playing = !g.over && (g.sd ? g.sd.contenders.includes(my) : race ? !!meP && !meP.left : !!t && t.pid === my);
 
-    if (!race && (t?.no ?? null) !== lastTurnNo) {
+    if (!race && !g.sd && (t?.no ?? null) !== lastTurnNo) {
       lastTurnNo = t?.no ?? null;
       resetSel(); // ipucu silinmez: maç boyunca görünür kalır
     }
-    if (race && localSel !== null && !takeableFor(localSel)) {
+    if (race && !g.sd && localSel !== null && !takeableFor(localSel)) {
       const c = g.cells[localSel];
       if (c.owner && c.owner !== my) toast(`${player(c.owner)?.nick} bu hücreyi kaptı!`, 'info', 1800);
       resetSel();
     }
-    const sel = playing ? (localSel ?? (race ? null : t.selected)) : race ? null : (t?.selected ?? null);
+    const sel = g.sd ? g.sd.cell : playing ? (localSel ?? (race ? null : t.selected)) : race ? null : (t?.selected ?? null);
     const cur = t ? player(t.pid) : null;
     const cd = penalty();
 
-    turnNo.textContent = g.over ? 'MAÇ BİTTİ' : race ? '' : `HAMLE ${g.turnNo}/${g.maxTurns}`;
+    turnNo.textContent = g.over ? 'MAÇ BİTTİ' : g.sd ? 'ANİ ÖLÜM' : race ? '' : `HAMLE ${g.turnNo}/${g.maxTurns}`;
 
     board.replaceChildren(...g.order.map(player).filter(Boolean).map((p) =>
       h('div', {
@@ -474,7 +491,11 @@ export function GameScreen(ctx) {
     banner.dataset.color = race ? meP?.color || '' : cur?.color || '';
     banner.classList.toggle('mine', playing && !watching);
     if (g.over) btxt.textContent = 'Maç bitti.';
-    else if (watching) btxt.textContent = cur ? `İzliyorsun · sıra ${cur.nick}` : 'İzliyorsun · maç sürüyor';
+    else if (g.sd) {
+      btxt.textContent = cd > 0
+        ? `Ani ölüm cezası · ${Math.ceil(cd / 1000)} sn bekle`
+        : playing ? `⚡ ANİ ÖLÜM! ${cellName(g.sd.cell)} — ilk bilen kazanır!` : '⚡ ANİ ÖLÜM! Berabere kalanlar yarışıyor…';
+    } else if (watching) btxt.textContent = cur ? `İzliyorsun · sıra ${cur.nick}` : 'İzliyorsun · maç sürüyor';
     else if (race) {
       btxt.textContent =
         cd > 0 ? `Yanlış cevap cezası · ${Math.ceil(cd / 1000)} sn bekle` : sel !== null ? `${cellName(sel)} — yaz, listeden seç` : 'Aynı anda! Bir hücre seç, ilk doğru bilen kapar.';
@@ -541,7 +562,7 @@ export function GameScreen(ctx) {
 
   function frame() {
     raf = requestAnimationFrame(frame);
-    const endsAt = g.over ? null : race ? g.deadline : g.turn?.endsAt;
+    const endsAt = g.over ? null : g.sd ? g.sd.endsAt : race ? g.deadline : g.turn?.endsAt;
     if (!endsAt) {
       if (secs._v !== null) {
         secs._v = null;
@@ -552,8 +573,8 @@ export function GameScreen(ctx) {
       return;
     }
     const left = Math.max(0, endsAt - net.now());
-    fill.style.transform = `scaleX(${Math.min(1, left / (race ? g.matchMs : g.turnMs))})`;
-    const label2 = race ? mmss(left) : `${Math.ceil(left / 1000)} sn`;
+    fill.style.transform = `scaleX(${Math.min(1, left / (g.sd ? 12000 : race ? g.matchMs : g.turnMs))})`;
+    const label2 = g.sd ? `${Math.ceil(left / 1000)} sn` : race ? mmss(left) : `${Math.ceil(left / 1000)} sn`;
     if (secs._v !== label2) {
       secs._v = label2;
       secs.textContent = label2;

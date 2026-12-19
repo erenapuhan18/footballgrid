@@ -142,7 +142,7 @@ export function DuelScreen(ctx) {
           h('span', { class: 'nick' }, p.nick, p.pid === my ? ' (sen)' : '', p.bot ? ' 🤖' : ''),
           h('span', { class: 'st' }, `${p.points} puan · ${p.exacts} tam isabet${p.left ? ' · ayrıldı' : ''}`)))),
       rec
-        ? h('p', { class: 'elo' }, 'ELO ', h('b', {}, String(rec.stats.elo)), ' ', h('span', { class: rec.delta >= 0 ? 'up' : 'down' }, `${rec.delta >= 0 ? '+' : ''}${rec.delta}`))
+        ? h('p', { class: 'elo' }, 'Düello ELO ', h('b', {}, String(rec.stats.elo)), ' ', h('span', { class: rec.delta >= 0 ? 'up' : 'down' }, `${rec.delta >= 0 ? '+' : ''}${rec.delta}`))
         : null,
       h('button', { class: 'btn small ghost', on: { click: openTargetCard } }, `${g.target.name} — Oyuncu Kartını Gör`),
       h('div', { class: 'duel-summary' }, ...(r.history || []).map((item) =>

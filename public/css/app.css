@@ -924,6 +924,23 @@ button.ticket:active { transform: translate(4px, 4px); box-shadow: none; }
 .duel-sum-q { font-weight: 750; margin-bottom: 3px; }
 .duel-sum-a { color: var(--ink-2); }
 
+.rarest-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(33, 224, 124, 0.35);
+  background: rgba(33, 224, 124, 0.08);
+  color: var(--ink);
+  cursor: pointer;
+  text-align: center;
+}
+.rarest-card b { font-size: 16px; }
+.rarest-card small { color: var(--ink-2); font-size: 12.5px; }
+
 @media (min-width: 720px) {
   #app { padding-top: 40px; }
 }
