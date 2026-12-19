@@ -21,7 +21,7 @@ const OUT = join(ROOT, 'server', 'data', 'db.json');
 const BASE = join(ROOT, 'server', 'data', 'db.base.json');
 const R = JSON.parse(readFileSync(join(HERE, 'resolved.json'), 'utf8'));
 const SIM_DIR = process.env.SIM_DIR || join(ROOT, '..', 'futbol-sim-2627', 'src', 'data', 'players');
-const NOW = 2026.7;
+const NOW = 2026.97;
 const KNOWN_SL = 15;
 
 /* ───────── 0) taban */
@@ -328,6 +328,9 @@ for (const s of sim) {
   const li = LEAGUES.findIndex((l) => l[0] === CLUBS[ci][7]);
   if (li >= 0) p.leagues.add(li);
   const key = 'c' + ci;
+  for (const st of p.stints) {
+    if (st.open && st.key !== key && !st.key.startsWith('n')) st.pe = Math.min(st.pe, 2026.55);
+  }
   if (!p.stints.some((st) => st.key === key && st.pe >= 2026.5)) p.stints.push({ key, q: null, ps: 2026.55, pe: NOW });
 }
 console.log(`güncel kadro: ${sim.length} oyuncu · eşleşen ${simMatched} (yazım farkıyla ${simFuzzy}) · yeni eklenen ${simAdded} · kulübü güncellenen ${simNewClub}`);
@@ -623,10 +626,10 @@ for (const [ci, comp] of COMPETITIONS.entries()) {
     cupReport.push(`${key}:ödül/${n}`);
     continue;
   }
-  const cq = src.startsWith('lg:') ? R.leagues[src.slice(3)]?.qid : src;
-  if (!cq) continue;
+  const cqs = src.startsWith('lg:') ? [R.leagues[src.slice(3)]?.qid].filter(Boolean) : src.split(',').filter(Boolean);
+  if (!cqs.length) continue;
   const rows = await sparql(
-    `SELECT ?s ?w ?d ?e ?lbl WHERE { ?s wdt:P3450 wd:${cq} . OPTIONAL { ?s wdt:P1346 ?w } OPTIONAL { ?s wdt:P585 ?d } OPTIONAL { ?s wdt:P582 ?e } OPTIONAL { ?s rdfs:label ?lbl . FILTER(LANG(?lbl) = "en") } }`,
+    `SELECT ?s ?w ?d ?e ?lbl WHERE { VALUES ?c { ${cqs.map((q) => 'wd:' + q).join(' ')} } ?s wdt:P3450 ?c . OPTIONAL { ?s wdt:P1346 ?w } OPTIONAL { ?s wdt:P585 ?d } OPTIONAL { ?s wdt:P582 ?e } OPTIONAL { ?s rdfs:label ?lbl . FILTER(LANG(?lbl) = "en") } }`,
     'kupa ' + key,
   );
   const seasons = new Map();
@@ -836,7 +839,8 @@ for (const star of stars) {
     }
     for (const { p, st: o } of byTeam.get(st.key) || []) {
       const ok = club ? isClubStint(o) : isNtStint(o);
-      if (p !== star && ok && Math.min(st.pe, o.pe) - Math.max(st.ps, o.ps) >= 0.3) set.add(p);
+      const bothNow = st.pe >= NOW - 0.05 && o.pe >= NOW - 0.05;
+      if (p !== star && ok && (bothNow || Math.min(st.pe, o.pe) - Math.max(st.ps, o.ps) >= 0.3)) set.add(p);
     }
   }
   const known = [...set].filter((p) => p.sl >= KNOWN_SL).length;

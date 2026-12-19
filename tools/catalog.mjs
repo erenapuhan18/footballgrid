@@ -241,7 +241,7 @@ export const MANAGERS = [
 export const COMPETITIONS = [
   ['ballon', "Ballon d'Or", 'BO', 'award:Q166177', 'award', 'k', "Ballon d'Or kazanmış", "Ballon d'Or kazanmadı"],
   ['ucl', 'Şampiyonlar Ligi', 'ŞL', 'Q18756', 'club', 'k', 'Şampiyonlar Ligi kazanmış', 'Şampiyonlar Ligi kazanmadı'],
-  ['uel', 'Avrupa Ligi / UEFA Kupası', 'UEL', 'Q18760', 'club', 'k', 'Avrupa Ligi (UEFA Kupası) kazanmış', 'Avrupa Ligi kazanmadı'],
+  ['uel', 'Avrupa Ligi / UEFA Kupası', 'UEL', 'Q18760,Q715496', 'club', 'k', 'Avrupa Ligi (UEFA Kupası) kazanmış', 'Avrupa Ligi kazanmadı'],
   ['uecl', 'Konferans Ligi', 'KL', 'Q59365764', 'club', 'k', 'UEFA Konferans Ligi kazanmış', 'Konferans Ligi kazanmadı'],
   ['ger', 'Bundesliga şampiyonu', 'BL', 'lg:ger', 'club', 'k', 'Bundesliga şampiyonu olmuş', 'Bundesliga şampiyonu olmadı'],
   ['ita', 'Serie A şampiyonu', 'SA', 'lg:ita', 'club', 'k', 'Serie A şampiyonu olmuş', 'Serie A şampiyonu olmadı'],
