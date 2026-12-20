@@ -11,7 +11,7 @@ import { EventEmitter } from 'node:events';
 
 export const OFFLINE_TURN_MS = 5000;
 export const RACE_PENALTY_MS = 3000;
-export const SUDDEN_DEATH_MS = 12000;
+export const SUDDEN_DEATH_MS = 15000;
 
 /** win: 'line3' → yan yana 3 hücre kazanır (2 kişide her zaman), 'most' → en çok hücre. */
 export function gameShape(mode, n, win) {
@@ -52,11 +52,17 @@ function shuffle(a, rng) {
   return a;
 }
 
+function rotate(a, offset) {
+  if (!a.length) return a;
+  const k = ((offset % a.length) + a.length) % a.length;
+  return [...a.slice(k), ...a.slice(0, k)];
+}
+
 let logSeq = 0;
 
 export class Game extends EventEmitter {
   /** players: [{ pid, nick, color, bot }] — grid: { rows, cols } kategori nesneleri */
-  constructor({ db, mode, turnTime = 30, players, grid, win, style = 'turn', matchTime = 180, reuse = false, hints = true, teams = false, suddenDeath = false, rng = Math.random }) {
+  constructor({ db, mode, turnTime = 30, players, grid, win, style = 'turn', matchTime = 180, reuse = false, hints = true, teams = false, suddenDeath = false, startOffset = null, rng = Math.random }) {
     super();
     this.db = db;
     this.mode = mode;
@@ -82,11 +88,19 @@ export class Game extends EventEmitter {
       };
     });
     if (this.teamMode) {
-      const a = shuffle(mapped.filter((p) => p.team === 'A').map((p) => p.pid), rng);
-      const b = shuffle(mapped.filter((p) => p.team === 'B').map((p) => p.pid), rng);
-      this.order = rng() < 0.5 ? [a[0], b[0], a[1], b[1]] : [b[0], a[0], b[1], a[1]];
+      if (Number.isInteger(startOffset)) {
+        const a = mapped.filter((p) => p.team === 'A').map((p) => p.pid);
+        const b = mapped.filter((p) => p.team === 'B').map((p) => p.pid);
+        this.order = rotate([a[0], b[0], a[1], b[1]], startOffset);
+      } else {
+        const a = shuffle(mapped.filter((p) => p.team === 'A').map((p) => p.pid), rng);
+        const b = shuffle(mapped.filter((p) => p.team === 'B').map((p) => p.pid), rng);
+        this.order = rng() < 0.5 ? [a[0], b[0], a[1], b[1]] : [b[0], a[0], b[1], a[1]];
+      }
     } else {
-      this.order = shuffle(mapped.map((p) => p.pid), rng);
+      this.order = Number.isInteger(startOffset)
+        ? rotate(mapped.map((p) => p.pid), startOffset)
+        : shuffle(mapped.map((p) => p.pid), rng);
     }
     this.players = new Map(mapped.map((p) => [p.pid, p]));
     this.turnIdx = -1;
@@ -378,7 +392,7 @@ export class Game extends EventEmitter {
       return this.teamMode ? active.filter((p) => p.team === wt).map((p) => p.pid) : [this.cells[this.winLine[0]].owner];
     }
     if (reason === 'forfeit') return active.map((p) => p.pid);
-    if (this.lineWin) return [];
+    if (this.lineWin && !this.suddenDeath) return [];
     if (this.teamMode) {
       const teamVal = (t) =>
         this.pointWin
@@ -423,7 +437,7 @@ export class Game extends EventEmitter {
     const active = this.active();
     const winners = this.computeWinners(reason);
 
-    // Berabere kalınırsa ve ani ölüm açıksa 12 sn'lik tek hücre uzatması başlat
+    // En yüksek bilen sayısı birden fazla oyuncuda eşitse ve ani ölüm açıksa 15 sn tek hücre uzatması başlat
     const isDraw = this.teamMode ? winners.length === 0 : winners.length !== 1;
     if (this.suddenDeath && !this.sd && isDraw && reason !== 'forfeit' && reason !== 'sudden_timeout' && active.length >= 2) {
       const contenders = winners.length >= 2 ? winners : active.map((p) => p.pid);

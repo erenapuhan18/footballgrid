@@ -216,6 +216,9 @@ export function buildQuestions(db, p, count = 5, rng = Math.random) {
   for (const q of shuffle(qs, rng)) {
     if (q.group && usedGroups.has(q.group)) continue;
     if (q.group) usedGroups.add(q.group);
+    // Gerçek değer hiçbir zaman min-max aralığının dışında kalmasın
+    q.min = Math.min(q.min, q.actual);
+    q.max = Math.max(q.max, q.actual);
     picked.push(q);
     if (picked.length >= count) break;
   }

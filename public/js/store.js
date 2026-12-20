@@ -10,9 +10,10 @@ const K = {
   profile: 'fg.profile.v1' + SUFFIX,
   stats: 'fg.stats.v1' + SUFFIX,
   duelStats: 'fg.duelStats.v1' + SUFFIX,
+  kimbuStats: 'fg.kimbuStats.v1' + SUFFIX,
 };
 
-const statsKey = (bucket) => (bucket === 'duel' ? K.duelStats : K.stats);
+const statsKey = (bucket) => (bucket === 'duel' ? K.duelStats : bucket === 'kimbu' ? K.kimbuStats : K.stats);
 
 function read(key) {
   try {
@@ -46,6 +47,7 @@ export const store = {
   resetStats: () => {
     write(K.stats, { ...EMPTY });
     write(K.duelStats, { ...EMPTY });
+    write(K.kimbuStats, { ...EMPTY });
   },
 
   /** Maç sürerken çıkan oyuncu hükmen kaybeder. */

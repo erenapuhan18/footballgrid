@@ -6,6 +6,7 @@ import { store } from './store.js';
 import { h, put, toast, modal, copyText, qrSvg, gridGlyph } from './ui.js';
 import { GameScreen } from './gameview.js';
 import { DuelScreen } from './duelview.js';
+import { KimBuScreen } from './kimbuview.js';
 
 const app = document.getElementById('app');
 const netbar = document.getElementById('net');
@@ -15,6 +16,7 @@ const MODE = {
   hizli: { name: 'Hızlı', desc: '3×3 ızgara, az hamle, çabuk biter' },
   uzman: { name: 'Uzman', desc: 'Bütün kulüpler, mevkiler, zor başlıklar · hücre çalma' },
   tahmin: { name: 'Tahmin Düellosu', desc: 'Rastgele yıldız oyuncu hakkında 5-7 soru · en yakın en çok puanı alır' },
+  kimbu: { name: 'Kim Bu?', desc: 'Gizli sorularla daralt, sınırsız tahminle yıldızı ilk yakala' },
 };
 const WIN = { line3: "3'leme", most: 'En çok hücre', points: 'Nadirlik puanı' };
 /* Izgarada çıkabilecek başlık türleri. Kulüp her zaman açık; kalanlar oda ayarlarında tek tek kapatılabilir.
@@ -74,6 +76,9 @@ function settingsText(s) {
     const parts = [MODE.tahmin.name, `${s.duelCount || 5} soru`, `Soru başı ${Math.min(Math.max(s.turnTime, 15), 45)} sn`];
     if (s.rounds > 1) parts.push(`${s.rounds} maçlık seri`);
     return parts.join(' · ');
+  }
+  if (s.mode === 'kimbu') {
+    return [MODE.kimbu.name, `${s.rounds || 3} gizli yıldız`, `${s.kimbuQuota || 8} soru hakkı`, `Tur ${s.turnTime} sn`].join(' · ');
   }
   const parts = [MODE[s.mode]?.name, s.style === 'race' ? `Aynı anda · ${s.matchTime / 60} dk` : `Sırayla · ${s.turnTime} sn`];
   if (s.capacity === 4 && s.teams) parts.push('2v2 Takım');
@@ -218,10 +223,12 @@ function setRoom(room) {
   countdown(room);
 }
 
+const modeBucket = (mode) => (mode === 'tahmin' ? 'duel' : mode === 'kimbu' ? 'kimbu' : 'grid');
+
 function recordResult(room) {
   const id = `${room.code}:${room.round}`;
   if (id in S.records) return;
-  const bucket = room.game?.mode === 'tahmin' ? 'duel' : 'grid';
+  const bucket = modeBucket(room.game?.mode);
   const elos = Object.fromEntries(room.members.map((m) => [m.pid, m.elo ?? 1000]));
   S.records[id] = store.record(id, room.game.result, S.pid, elos, bucket);
 }
@@ -229,7 +236,7 @@ function recordResult(room) {
 async function leaveRoom({ forfeit = false } = {}) {
   const r = S.room;
   const watching = S.watching;
-  const bucket = r?.game?.mode === 'tahmin' ? 'duel' : 'grid';
+  const bucket = modeBucket(r?.game?.mode);
   if (!watching && forfeit && r?.game && !r.game.over && r.game.players.some((p) => p.pid === S.pid)) store.forfeit(`${r.code}:${r.round}`, bucket);
   try {
     await net.request(watching ? 'room/unwatch' : 'room/leave');
@@ -418,7 +425,7 @@ async function pickCats(type, st, onChange) {
 
 /** Oda ayarları formu — oda kurarken ve lobide (host) aynı bileşen. */
 function SettingsForm(init = {}, { minCapacity = 2 } = {}) {
-  const st = { capacity: 2, mode: 'klasik', turnTime: 30, win: 'line3', style: 'turn', matchTime: 180, rounds: 1, duelCount: 5, hints: true, reuse: false, teams: false, suddenDeath: false, ...init };
+  const st = { capacity: 2, mode: 'klasik', turnTime: 30, win: 'line3', style: 'turn', matchTime: 180, rounds: 1, duelCount: 5, kimbuQuota: 8, hints: true, reuse: false, teams: false, suddenDeath: false, ...init };
   st.cats = CAT_TYPES.filter((t) => (Array.isArray(init.cats) ? init.cats : CAT_TYPES).includes(t));
   st.off = Array.isArray(init.off) ? [...init.off] : [];
   const uid = Math.random().toString(36).slice(2, 7); // aynı sayfada iki form olursa radio adları çakışmasın
@@ -428,6 +435,8 @@ function SettingsForm(init = {}, { minCapacity = 2 } = {}) {
   const boxes = {};
   const update = () => {
     const isDuel = st.mode === 'tahmin';
+    const isKimBu = st.mode === 'kimbu';
+    const nonGrid = isDuel || isKimBu;
     const size = st.mode === 'hizli' || st.capacity === 2 ? 3 : st.capacity === 3 ? 4 : 5;
     const line = st.win === 'line3' || (st.capacity === 2 && st.win !== 'points');
     const tempo = st.style === 'race' ? `aynı anda, ${st.matchTime / 60} dk` : `sırayla, tur ${st.turnTime} sn`;
@@ -438,20 +447,23 @@ function SettingsForm(init = {}, { minCapacity = 2 } = {}) {
         : 'en çok hücre kapan kazanır';
     note.textContent = isDuel
       ? `${st.duelCount || 5} soruluk yakınlık düellosu · soru başı ${Math.min(Math.max(st.turnTime, 15), 45)} sn · en yakın tahminler kazanır${st.rounds > 1 ? ` · ${st.rounds} maçlık seri` : ''}`
-      : `${size}×${size} ızgara · ${rule} · ${tempo}${st.rounds > 1 ? ` · ${st.rounds} maçlık seri` : ''}`;
+      : isKimBu
+        ? `${st.rounds || 3} gizli yıldız · kişi başı ${st.kimbuQuota || 8} gizli soru hakkı · tahmin sınırsız · tur ${st.turnTime} sn`
+        : `${size}×${size} ızgara · ${rule} · ${tempo}${st.rounds > 1 ? ` · ${st.rounds} maçlık seri` : ''}`;
     // 2 kişide "en çok hücre" kapalı: ilk başlayan bir hücre fazla alır, bilgi eşitse otomatik kazanırdı
     for (const i of boxes.win.querySelectorAll('input')) i.disabled = st.capacity === 2 && i.value === 'most';
-    boxes.style.hidden = isDuel;
-    boxes.win.hidden = isDuel;
-    boxes.hints.hidden = isDuel;
-    boxes.reuse.hidden = isDuel;
-    boxes.teams.hidden = isDuel || st.capacity !== 4;
-    boxes.suddenDeath.hidden = isDuel;
+    boxes.style.hidden = nonGrid;
+    boxes.win.hidden = nonGrid;
+    boxes.hints.hidden = nonGrid;
+    boxes.reuse.hidden = nonGrid;
+    boxes.teams.hidden = nonGrid || st.capacity !== 4;
+    boxes.suddenDeath.hidden = nonGrid;
     boxes.duelCount.hidden = !isDuel;
+    boxes.kimbuQuota.hidden = !isKimBu;
     if (st.capacity !== 4) st.teams = false;
-    catBoxWrap.hidden = isDuel;
-    boxes.turnTime.hidden = !isDuel && st.style !== 'turn';
-    boxes.matchTime.hidden = isDuel || st.style !== 'race';
+    catBoxWrap.hidden = nonGrid;
+    boxes.turnTime.hidden = !nonGrid && st.style !== 'turn';
+    boxes.matchTime.hidden = nonGrid || st.style !== 'race';
     for (const [key, box] of Object.entries(boxes)) for (const i of box.querySelectorAll('input')) i.checked = String(st[key]) === i.value;
     for (const r of Object.values(catRows)) r.sync();
     const shut = st.off.length;
@@ -507,6 +519,7 @@ function SettingsForm(init = {}, { minCapacity = 2 } = {}) {
       ['race', 'Aynı anda', 'Sıra yok; hücreyi ilk doğru bilen kapar, yanlışa 3 sn ceza'],
     ]),
     group('Soru sayısı', 'duelCount', [[5, '5 soru'], [6, '6 soru'], [7, '7 soru']]),
+    group('Soru kotası (kişi başı)', 'kimbuQuota', [[6, '6 hak'], [8, '8 hak'], [10, '10 hak']]),
     group('Tur süresi', 'turnTime', [[15, '15 sn'], [30, '30 sn'], [45, '45 sn'], [60, '60 sn']]),
     group('Maç süresi', 'matchTime', [[60, '1 dk'], [120, '2 dk'], [180, '3 dk'], [300, '5 dk']]),
     group('Kazanma şekli', 'win', [
@@ -521,7 +534,7 @@ function SettingsForm(init = {}, { minCapacity = 2 } = {}) {
     ]),
     group('İpucu', 'hints', [[true, 'Açık', 'Maç başına 1 ipucu'], [false, 'Kapalı', 'İpucu yok']]),
     group('Aynı futbolcu', 'reuse', [[false, 'Bir kez', 'Her futbolcu maçta bir kez'], [true, 'Tekrar olur', 'Birden çok hücrede kullanılabilir']]),
-    group('Ani ölüm (beraberlik)', 'suddenDeath', [[false, 'Kapalı', 'Beraberlikte maç biter'], [true, 'Açık', 'Beraberlikte 12 sn tek hücre uzatması']]),
+    group('Ani ölüm (beraberlik)', 'suddenDeath', [[false, 'Kapalı', 'Beraberlikte maç biter'], [true, 'Açık', 'En çok bilende eşitlik varsa 15 sn uzatma']]),
     catBoxWrap,
     note);
   update();
@@ -531,8 +544,9 @@ function SettingsForm(init = {}, { minCapacity = 2 } = {}) {
 function Footer() {
   const st = store.stats('grid');
   const du = store.stats('duel');
-  const txt = st.matches || du.matches
-    ? `Izgara ELO ${st.elo} · Düello ELO ${du.elo}`
+  const kb = store.stats('kimbu');
+  const txt = st.matches || du.matches || kb.matches
+    ? `Izgara ${st.elo} · Düello ${du.elo}${kb.matches ? ` · Kim Bu ${kb.elo}` : ''}`
     : `ELO ${st.elo} · henüz maç yok`;
   return h(
     'footer',
@@ -546,6 +560,7 @@ function Footer() {
 function showStats() {
   const grid = store.stats('grid');
   const duel = store.stats('duel');
+  const kimbu = store.stats('kimbu');
   const acc = grid.correct + grid.wrong ? Math.round((grid.correct * 100) / (grid.correct + grid.wrong)) : null;
   const block = (title, rows) => [
     h('p', { class: 'label', style: 'margin:10px 0 4px' }, title),
@@ -559,10 +574,14 @@ function showStats() {
     ['ELO', duel.elo], ['Maç', `${duel.matches} (${duel.wins}G ${duel.draws}B ${duel.losses}M)`],
     ['Tam isabet', duel.correct],
   ];
+  const kimbuRows = [
+    ['ELO', kimbu.elo], ['Maç', `${kimbu.matches} (${kimbu.wins}G ${kimbu.draws}B ${kimbu.losses}M)`],
+    ['Bulunan yıldız', kimbu.correct],
+  ];
   const fmtSec = (ms) => (ms ? `${Math.round(ms / 1000)} sn` : '—');
   const recRows = [
-    ['En uzun seri', `${Math.max(grid.bestStreak || 0, duel.bestStreak || 0)} galibiyet`],
-    ['Hatasız galibiyet', `${(grid.cleanWins || 0) + (duel.cleanWins || 0)}`],
+    ['En uzun seri', `${Math.max(grid.bestStreak || 0, duel.bestStreak || 0, kimbu.bestStreak || 0)} galibiyet`],
+    ['Hatasız galibiyet', `${(grid.cleanWins || 0) + (duel.cleanWins || 0) + (kimbu.cleanWins || 0)}`],
     ['En hızlı galibiyet', fmtSec(grid.fastestWinMs)],
     ['En nadir cevap', grid.bestRarity ? `${grid.bestRarity} puan` : '—'],
     ['En yüksek Düello', duel.bestPoints ? `${duel.bestPoints} puan` : '—'],
@@ -570,7 +589,7 @@ function showStats() {
   let armed = false;
   modal(
     'İSTATİSTİKLERİN',
-    h('div', {}, ...block('IZGARA (GRID)', gridRows), ...block('TAHMİN DÜELLOSU', duelRows), ...block('KİŞİSEL REKORLAR', recRows),
+    h('div', {}, ...block('IZGARA (GRID)', gridRows), ...block('TAHMİN DÜELLOSU', duelRows), ...block('KİM BU?', kimbuRows), ...block('KİŞİSEL REKORLAR', recRows),
       h('p', { class: 'hint' }, 'Hesap olmadığı için istatistikler yalnızca bu cihazda, bu tarayıcıda tutulur.')),
     {
       actions: [
@@ -1034,7 +1053,7 @@ const SCREENS = {
   invite: InviteScreen,
   lobby: LobbyScreen,
   game: () =>
-    (S.room?.game?.mode === 'tahmin' ? DuelScreen : GameScreen)({
+    (S.room?.game?.mode === 'tahmin' ? DuelScreen : S.room?.game?.mode === 'kimbu' ? KimBuScreen : GameScreen)({
       net,
       S,
       recordFor: (room) => S.records[`${room.code}:${room.round}`] || null,

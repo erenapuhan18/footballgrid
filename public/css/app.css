@@ -941,6 +941,46 @@ button.ticket:active { transform: translate(4px, 4px); box-shadow: none; }
 .rarest-card b { font-size: 16px; }
 .rarest-card small { color: var(--ink-2); font-size: 12.5px; }
 
+/* Kim Bu? (Futbolcu Cluedo) */
+.kb-board, .kb-actions, .kb-reveal { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+.kb-top, .kb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kb-badges { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.kb-cands {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(33, 224, 124, 0.14);
+  border: 1px solid rgba(33, 224, 124, 0.4);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.kb-asked { display: flex; flex-wrap: wrap; gap: 6px; }
+.kb-chip { padding: 4px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 750; border: 1px solid var(--line); }
+.kb-chip.yes { background: rgba(33, 224, 124, 0.12); border-color: rgba(33, 224, 124, 0.45); color: #b8ffd8; }
+.kb-chip.no { background: rgba(255, 92, 92, 0.1); border-color: rgba(255, 92, 92, 0.4); color: #ffb8b8; }
+.kb-guess-wrap { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.kb-groups { display: flex; flex-direction: column; gap: 8px; }
+.kb-grp { display: flex; flex-direction: column; gap: 4px; }
+.kb-grp-name { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-2); }
+.kb-grp-btns { display: flex; flex-wrap: wrap; gap: 5px; }
+.kb-q {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card-2);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+}
+.kb-q:hover:not(:disabled) { border-color: var(--accent); background: rgba(33, 224, 124, 0.1); }
+.kb-q.asked, .kb-q:disabled { opacity: 0.35; cursor: default; text-decoration: line-through; }
+.kb-reveal { align-items: center; text-align: center; }
+.kb-sum-btn { width: 100%; text-align: left; cursor: pointer; color: var(--ink); }
+.kb-sum-btn:hover { border-color: var(--accent); }
+
 @media (min-width: 720px) {
   #app { padding-top: 40px; }
 }

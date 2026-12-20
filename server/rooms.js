@@ -9,19 +9,21 @@ import { makeCode, normalizeCode } from './codes.js';
 import { validateNick, sameNick, suggestNick } from './nickname.js';
 import { Game, gameShape } from './game.js';
 import { DuelGame } from './duel.js';
+import { KimBuGame } from './kimbu.js';
 import { makeGrid, CAT_TYPES, normCats, normOff } from './grid.js';
-import { playBotTurn, runRaceBot, playDuelBot, playSuddenBot, pickBotName, BOT_LEVELS, DEFAULT_LEVEL } from './bots.js';
+import { playBotTurn, runRaceBot, playDuelBot, playSuddenBot, playKimBuBot, pickBotName, BOT_LEVELS, DEFAULT_LEVEL } from './bots.js';
 
 export const COLORS = ['blue', 'red', 'green', 'yellow'];
 export const SETTINGS = {
   capacity: [2, 3, 4],
-  mode: ['klasik', 'hizli', 'uzman', 'tahmin'],
+  mode: ['klasik', 'hizli', 'uzman', 'tahmin', 'kimbu'],
   turnTime: [15, 30, 45, 60],
   win: ['line3', 'most', 'points'],
   style: ['turn', 'race'],
   matchTime: [60, 120, 180, 300],
   rounds: [1, 3, 5], // turnuva: kaç maçlık seri
   duelCount: [5, 6, 7], // tahmin düellosu: soru sayısı
+  kimbuQuota: [6, 8, 10], // kim bu: kişi başı soru kotası
   cats: CAT_TYPES, // ızgarada hangi başlık türleri çıkabilir (kulüp her zaman var)
 };
 /** Hızlı maç: sırayla, 3 kişide 3'leme, 4 kişide en çok hücre, ipucu açık, aynı futbolcu bir kez. */
@@ -58,6 +60,7 @@ function normSettings(s = {}, db = null) {
     win: capacity === 2 ? (s.win === 'points' ? 'points' : 'line3') : SETTINGS.win.includes(s.win) ? s.win : 'line3',
     rounds: num(s.rounds, SETTINGS.rounds, 1),
     duelCount: num(s.duelCount, SETTINGS.duelCount, 5),
+    kimbuQuota: num(s.kimbuQuota, SETTINGS.kimbuQuota, 8),
     style: SETTINGS.style.includes(s.style) ? s.style : 'turn',
     matchTime: num(s.matchTime, SETTINGS.matchTime, 180),
     hints: s.hints === undefined ? true : s.hints === true || s.hints === 'true',
@@ -80,6 +83,7 @@ class Room {
     this.hostPid = null;
     this.game = null;
     this.round = 0;
+    this.turnSeed = Math.floor(Math.random() * 12); // her maçta başlangıç sırası adil dönsün
     this.series = { total: settings.rounds || 1, played: 0, wins: {} }; // turnuva: maç sayısı ve kim kaç maç kazandı
     this.watchers = new Set(); // izleyiciler: oda anlık görüntüsünü alırlar, oynayamazlar
     this.recentGrids = []; // son maçların başlık anahtarları (yenisi başta) — aynı başlıklar üst üste gelmesin
@@ -126,7 +130,9 @@ class Room {
 
   onTurn(turn) {
     this.stopBots();
-    if (this.member(turn.pid)?.bot) this.botCancel = playBotTurn(this.game, turn.pid);
+    if (this.member(turn.pid)?.bot) {
+      this.botCancel = this.game?.mode === 'kimbu' ? playKimBuBot(this.game, turn.pid) : playBotTurn(this.game, turn.pid);
+    }
   }
 
   broadcast() {
@@ -184,7 +190,7 @@ export class RoomManager {
     return room;
   }
 
-  snapshot(room) {
+  snapshot(room, forPid = null) {
     return {
       code: room.code,
       status: room.status,
@@ -205,11 +211,19 @@ export class RoomManager {
         host: m.pid === room.hostPid,
         elo: m.bot ? 1000 : (m.session?.elo ?? 1000),
       })),
-      game: room.game ? room.game.snapshot() : null,
+      game: room.game ? room.game.snapshot(forPid) : null,
     };
   }
 
   sendRoom(room) {
+    if (room.game?.mode === 'kimbu') {
+      for (const m of room.members) if (m.session) this.send(m.session, { t: 'room', room: this.snapshot(room, m.pid) });
+      if (room.watchers.size) {
+        const wMsg = JSON.stringify({ t: 'room', room: this.snapshot(room, null) });
+        for (const s of room.watchers) this.send(s, wMsg);
+      }
+      return;
+    }
     const msg = JSON.stringify({ t: 'room', room: this.snapshot(room) });
     for (const m of room.members) if (m.session) this.send(m.session, msg);
     for (const s of room.watchers) this.send(s, msg);
@@ -479,6 +493,7 @@ export class RoomManager {
     room.stopBots();
     room.game?.dispose();
     const players = room.members.map((m) => ({ pid: m.pid, nick: m.nick, color: m.color, bot: m.bot, level: m.level }));
+    const startOffset = room.turnSeed + room.round;
     const st = room.settings;
     let game;
     if (st.mode === 'tahmin') {
@@ -487,6 +502,10 @@ export class RoomManager {
         room.stopBots();
         room.raceBots = room.members.filter((m) => m.bot).map((m) => playDuelBot(game, m.pid, qIdx, question));
       });
+    } else if (st.mode === 'kimbu') {
+      game = new KimBuGame({ db: this.db, turnTime: st.turnTime, rounds: st.rounds, quota: st.kimbuQuota, startOffset, players });
+      game.on('log', (entry) => this.event(room, { kind: 'log', entry }));
+      game.on('turn', (turn) => room.onTurn(turn));
     } else {
       const { size } = gameShape(st.mode, players.length, st.win);
       // Seçilen mod için ızgara çıkmazsa diğer modları dene; hiçbiri olmazsa sunucu çökmesin, oyuncular uyarılsın.
@@ -515,7 +534,7 @@ export class RoomManager {
       room.recentGrids.length = Math.min(room.recentGrids.length, RECENT_GRIDS);
       game = new Game({
         db: this.db, mode: st.mode, turnTime: st.turnTime, win: st.win, style: st.style, matchTime: st.matchTime,
-        hints: st.hints, reuse: st.reuse, teams: st.teams, suddenDeath: st.suddenDeath, players, grid,
+        hints: st.hints, reuse: st.reuse, teams: st.teams, suddenDeath: st.suddenDeath, startOffset, players, grid,
       });
       game.on('log', (entry) => this.event(room, { kind: 'log', entry }));
       game.on('turn', (turn) => room.onTurn(turn));

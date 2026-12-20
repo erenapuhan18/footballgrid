@@ -140,3 +140,42 @@ export function playSuddenBot(game, pid, cell, rng = Math.random) {
   }, 1500 + rng() * (L.think[0] * 0.9));
   return () => clearTimeout(timer);
 }
+
+/** Kim Bu? modunda botun hamlesi: kotası varsa sorar ya da adaylar daralınca tahmin yapar. */
+export function playKimBuBot(game, pid, rng = Math.random) {
+  const L = levelOf(game, pid);
+  const no = game.turn?.no;
+  const alive = () => !game.over && game.phase === 'play' && game.turn?.no === no;
+  const think = Math.max(1200, Math.min(game.turnMs - 1500, L.think[0] * 0.8 + rng() * (L.think[1] * 0.5)));
+
+  const timer = setTimeout(() => {
+    if (!alive()) return;
+    const me = game.players.get(pid);
+    if (!me) return;
+    const cands = me.candidates;
+    const guessAt = L.skill >= 0.85 ? 4 : L.skill >= 0.65 ? 3 : 2;
+    const askedSet = new Set(me.asked.map((a) => a.qIdx));
+    const avail = game.clues.map((c, idx) => ({ c, idx })).filter(({ idx }) => !askedSet.has(idx));
+
+    if (me.quotaLeft <= 0 || !avail.length || (cands.length > 0 && cands.length <= guessAt)) {
+      const pick = cands.includes(game.target) && rng() < L.skill
+        ? game.target
+        : (cands[Math.floor(rng() * cands.length)] || game.pool[Math.floor(rng() * game.pool.length)]);
+      game.answer(pid, 0, pick.i);
+      return;
+    }
+
+    // En dengeli (50/50) bölen soruları seç
+    const ranked = avail
+      .map(({ c, idx }) => {
+        const y = cands.filter((p) => c.test(p)).length;
+        return { idx, score: Math.abs(y - cands.length / 2) };
+      })
+      .sort((a, b) => a.score - b.score);
+    const topN = L.skill >= 0.8 ? 2 : L.skill >= 0.6 ? 5 : ranked.length;
+    const chosen = ranked[Math.floor(rng() * Math.min(topN, ranked.length))];
+    game.select(pid, chosen.idx);
+  }, think);
+
+  return () => clearTimeout(timer);
+}

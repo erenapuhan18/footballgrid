@@ -9,7 +9,7 @@ const REASON = {
   turns: 'Hamle hakları bitti.',
   time: 'Süre doldu.',
   sudden: 'Ani ölüm hücresi bilindi!',
-  sudden_timeout: 'Ani ölümde süre doldu.',
+  sudden_timeout: 'Ani ölümde kimse bilemedi — en çok bilenler öne geçti.',
   forfeit: 'Rakip maçtan ayrıldı.',
 };
 const MODE_NAME = { klasik: 'Klasik', hizli: 'Hızlı', uzman: 'Uzman' };
@@ -36,6 +36,7 @@ export function GameScreen(ctx) {
 
   let localSel = null; // benim seçtiğim hücre (sunucu onayından önce de geçerli)
   let lastTurnNo = null;
+  let wasSd = false;
   // Kullanılan ipucu maç boyunca (sonraki hamlelerde, sayfa yenilense bile) görünsün: cihazda saklanır
   const hintKey = () => `fg.hint.${room.code}.${room.round}`;
   const loadHint = () => {
@@ -204,6 +205,10 @@ export function GameScreen(ctx) {
 
   function onCell(i) {
     if (g.over) return showCell(i);
+    if (g.sd) {
+      if (i === g.sd.cell && canPlayNow()) input.focus();
+      return;
+    }
     if (!canPlayNow()) {
       if (race && penalty() > 0) toast(`Yanlış cevap cezası: ${Math.ceil(penalty() / 1000)} sn`, 'error', 1400);
       return;
@@ -230,7 +235,7 @@ export function GameScreen(ctx) {
   }
 
   async function submit(it) {
-    const cell = localSel ?? (race ? null : g.turn?.selected);
+    const cell = g.sd ? g.sd.cell : (localSel ?? (race ? null : g.turn?.selected));
     if (cell === null || cell === undefined || submitting) return;
     submitting = true;
     try {
@@ -238,7 +243,7 @@ export function GameScreen(ctx) {
       if (r.correct) toast(`✓ ${it.name}`, 'ok', 1800);
       else toast(`✗ ${it.name}: ${r.reasons.join(' · ')}${r.penalty ? ` · ${r.penalty} sn ceza` : ''}`, 'error', 4200);
       input.blur();
-      if (race) {
+      if (race || g.sd) {
         resetSel();
         if (!r.correct) {
           clearTimeout(cdTimer);
@@ -283,6 +288,7 @@ export function GameScreen(ctx) {
   }
 
   function cancelSel() {
+    if (g.sd) return;
     resetSel();
     if (!race) net.request('game/select', { cell: null }).catch(() => {});
     input.blur();
@@ -460,6 +466,12 @@ export function GameScreen(ctx) {
     const t = g.turn;
     const playing = !g.over && (g.sd ? g.sd.contenders.includes(my) : race ? !!meP && !meP.left : !!t && t.pid === my);
 
+    if (g.sd && !wasSd) {
+      wasSd = true;
+      resetSel();
+    } else if (!g.sd) {
+      wasSd = false;
+    }
     if (!race && !g.sd && (t?.no ?? null) !== lastTurnNo) {
       lastTurnNo = t?.no ?? null;
       resetSel(); // ipucu silinmez: maç boyunca görünür kalır
@@ -541,6 +553,7 @@ export function GameScreen(ctx) {
       hintBtn.hidden = !g.hints || !!meP?.hintUsed;
       hintBox.hidden = !hintHere;
       if (hintHere) hintBox.textContent = hint.text;
+      passBtn.hidden = race || !!g.sd;
       panel.hidden = false;
       pickBar.hidden = true;
     } else {
@@ -573,7 +586,7 @@ export function GameScreen(ctx) {
       return;
     }
     const left = Math.max(0, endsAt - net.now());
-    fill.style.transform = `scaleX(${Math.min(1, left / (g.sd ? 12000 : race ? g.matchMs : g.turnMs))})`;
+    fill.style.transform = `scaleX(${Math.min(1, left / (g.sd ? 15000 : race ? g.matchMs : g.turnMs))})`;
     const label2 = g.sd ? `${Math.ceil(left / 1000)} sn` : race ? mmss(left) : `${Math.ceil(left / 1000)} sn`;
     if (secs._v !== label2) {
       secs._v = label2;

@@ -7,6 +7,7 @@ import { FootballDB } from '../server/db.js';
 import { makeGrid, MODES, trivial } from '../server/grid.js';
 import { Game, gameShape, linesFor } from '../server/game.js';
 import { DuelGame, duelPool, scoreGuesses } from '../server/duel.js';
+import { KimBuGame, buildClueBank } from '../server/kimbu.js';
 import { writeFixtureDb, sleep } from './helpers.mjs';
 
 const db = new FootballDB(writeFixtureDb(3));
@@ -490,16 +491,19 @@ test('tahmin düellosu: adil puanlama ve oyun akışı', () => {
       { pid: 'b', nick: 'B', color: 'red' },
     ],
   });
-  d.start();
-  assert.equal(d.phase, 'guess');
-  const q0 = d.questions[0];
-  assert.equal(d.answer('a', 0, q0.actual).ok, true);
-  assert.match(d.answer('a', 0, q0.actual).error, /zaten tahmin/);
-  const altGuess = q0.actual + 1 <= q0.max ? q0.actual + 1 : q0.actual - 1;
-  assert.equal(d.answer('b', 0, altGuess).ok, true);
-  assert.equal(d.phase, 'reveal');
-  assert.ok(d.players.get('a').points > d.players.get('b').points);
-  d.dispose();
+  try {
+    d.start();
+    assert.equal(d.phase, 'guess');
+    const q0 = d.questions[0];
+    assert.equal(d.answer('a', 0, q0.actual).ok, true);
+    assert.match(d.answer('a', 0, q0.actual).error, /zaten tahmin/);
+    const altGuess = q0.actual + 1 <= q0.max ? q0.actual + 1 : q0.actual - 1;
+    assert.equal(d.answer('b', 0, altGuess).ok, true);
+    assert.equal(d.phase, 'reveal');
+    assert.ok(d.players.get('a').points > d.players.get('b').points);
+  } finally {
+    d.dispose();
+  }
 });
 
 test('maç: en nadir cevap, 2v2 takım modu ve ani ölüm', () => {
@@ -521,7 +525,50 @@ test('maç: en nadir cevap, 2v2 takım modu ve ani ölüm', () => {
   tGame.end('turns');
   tGame.dispose();
 
-  // Ani ölüm + en nadir cevap
+  // Ani ölüm + en nadir cevap: 3 kişide 1, 2, 3 gibi tek lider varsa ani ölüm oynanmaz, 3 bilen kazanır
+  const gSingle = new Game({
+    db, mode: 'klasik', suddenDeath: true,
+    grid: makeGrid(db, 'klasik', 4, { rng: () => 0.2 }),
+    players: [
+      { pid: 'p1', nick: 'P1', color: 'blue' },
+      { pid: 'p2', nick: 'P2', color: 'red' },
+      { pid: 'p3', nick: 'P3', color: 'green' },
+    ],
+  });
+  gSingle.start();
+  gSingle.cells[0].owner = 'p3';
+  gSingle.end('turns');
+  assert.equal(gSingle.over, true);
+  assert.equal(gSingle.sd, null);
+  assert.deepEqual(gSingle.result.winners, ['p3']);
+  gSingle.dispose();
+
+  // 3 kişide 4,5,5 (veya 1,2,2) gibi en çok bilenler eşitse YALNIZCA onlar ani ölüm oynar;
+  // kimse bilemezse de yine en çok bilenler kazanır
+  const gTie = new Game({
+    db, mode: 'klasik', suddenDeath: true,
+    grid: makeGrid(db, 'klasik', 4, { rng: () => 0.2 }),
+    players: [
+      { pid: 'p1', nick: 'P1', color: 'blue' },
+      { pid: 'p2', nick: 'P2', color: 'red' },
+      { pid: 'p3', nick: 'P3', color: 'green' },
+    ],
+  });
+  gTie.start();
+  gTie.cells[0].owner = 'p1';
+  gTie.cells[1].owner = 'p2';
+  gTie.cells[2].owner = 'p2';
+  gTie.cells[3].owner = 'p3';
+  gTie.cells[4].owner = 'p3';
+  gTie.end('turns');
+  assert.equal(gTie.over, false);
+  assert.deepEqual(gTie.sd.contenders.sort(), ['p2', 'p3']);
+  gTie.end('sudden_timeout');
+  assert.equal(gTie.over, true);
+  assert.deepEqual(gTie.result.winners.sort(), ['p2', 'p3']);
+  gTie.dispose();
+
+  // 2 kişide eşitlikte ani ölüm hücresi bilinince kazanan belirlenir + en nadir cevap
   const g2 = new Game({
     db, mode: 'hizli', suddenDeath: true,
     grid: makeGrid(db, 'hizli', 3, { rng: () => 0.2 }),
@@ -533,7 +580,9 @@ test('maç: en nadir cevap, 2v2 takım modu ve ani ölüm', () => {
   g2.start();
   const c0 = answerFor(g2, 0);
   g2.answer(g2.turn.pid, 0, c0.i);
-  g2.end('turns'); // beraberlik -> ani ölüme geçer
+  const c1 = answerFor(g2, 1);
+  g2.answer(g2.turn.pid, 1, c1.i);
+  g2.end('turns'); // 1-1 eşit -> ani ölüme geçer
   assert.equal(g2.over, false);
   assert.ok(g2.sd && Number.isInteger(g2.sd.cell));
   const sdAns = answerFor(g2, g2.sd.cell);
@@ -543,4 +592,72 @@ test('maç: en nadir cevap, 2v2 takım modu ve ani ölüm', () => {
   assert.deepEqual(g2.result.winners, ['p2']);
   assert.ok(g2.result.rarest && g2.result.rarest.name);
   g2.dispose();
+});
+
+test('kim bu: gizli soru kotası, kişisel ipucu, sınırsız tahmin ve doğruda kazanma', () => {
+  assert.ok(buildClueBank(db).length >= 20);
+  const k = new KimBuGame({
+    db, rounds: 1, quota: 6,
+    players: [
+      { pid: 'p1', nick: 'P1', color: 'blue' },
+      { pid: 'p2', nick: 'P2', color: 'red' },
+    ],
+  });
+  k.start();
+  assert.equal(k.phase, 'play');
+  const first = k.turn.pid;
+  const second = k.order.find((x) => x !== first);
+
+  // İlk oyuncu soru sorar → kotası 5'e düşer, yalnız kendi snapshot'ında görünür, sıra geçer
+  const s = k.select(first, 0);
+  assert.equal(s.ok, true);
+  assert.equal(k.snapshot(first).myQuotaLeft, 5);
+  assert.equal(k.snapshot(first).myAsked.length, 1);
+  assert.equal(k.snapshot(second).myAsked.length, 0);
+  assert.equal(k.snapshot(second).myQuotaLeft, 6);
+  assert.equal(k.turn.pid, second);
+
+  // İkinci oyuncu yanlış tahmin yapar → elenmez, sıra ilk oyuncuya geçer, sonraki turda yine oynayabilir
+  const wrongCand = k.pool.find((p) => p.i !== k.target.i);
+  const w = k.answer(second, 0, wrongCand.i);
+  assert.equal(w.ok, true);
+  assert.equal(w.correct, false);
+  assert.equal(k.turn.pid, first);
+
+  // İlk oyuncu tekrar soru sormak yerine başka bir soru seçer → sıra tekrar ikinciye geçer
+  assert.equal(k.select(first, 1).ok, true);
+  assert.equal(k.turn.pid, second);
+
+  // İkinci oyuncu bu kez doğru tahmin yapar → raundu kazanır (soru sormadığı için tam 130 puan)
+  const win = k.answer(second, 0, k.target.i);
+  assert.equal(win.ok, true);
+  assert.equal(win.correct, true);
+  assert.equal(win.pts, 130);
+  assert.equal(k.phase, 'reveal');
+  k.end('done');
+  assert.equal(k.over, true);
+  assert.deepEqual(k.result.winners, [second]);
+  k.dispose();
+});
+
+test('adil sıra dönüşü: maçlar ve turlar arasında ilk başlayan oyuncu döner', () => {
+  const g0 = newGame('klasik', 2, 30, undefined, { startOffset: 0 });
+  const g1 = newGame('klasik', 2, 30, undefined, { startOffset: 1 });
+  assert.notEqual(g0.turn.pid, g1.turn.pid);
+  g0.dispose();
+  g1.dispose();
+
+  const kb = new KimBuGame({
+    db, rounds: 3, quota: 6, startOffset: 0,
+    players: [
+      { pid: 'p1', nick: 'P1', color: 'blue' },
+      { pid: 'p2', nick: 'P2', color: 'red' },
+    ],
+  });
+  kb.start();
+  assert.equal(kb.turn.pid, 'p1');
+  kb.answer('p1', 0, kb.target.i); // 1. turu p1 bitirir -> normalde sonraki tur kimin sırası olursa olsun 2. turu p2 başlatmalı
+  kb.startRound();
+  assert.equal(kb.turn.pid, 'p2');
+  kb.dispose();
 });
