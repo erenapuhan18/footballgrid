@@ -188,7 +188,7 @@ export class KimBuGame extends EventEmitter {
         {
           pid: p.pid, nick: p.nick, color: p.color, bot: !!p.bot, level: p.level || null,
           left: false, online: true, points: 0, found: 0, wrong: 0,
-          asked: [], candidates: [], wrongFids: new Set(), quotaLeft: this.quota,
+          asked: [], hints: [], candidates: [], wrongFids: new Set(), quotaLeft: this.quota,
         },
       ]),
     );
@@ -196,6 +196,7 @@ export class KimBuGame extends EventEmitter {
     this.roundNo = 0;
     this.roundTurnNo = 0;
     this.usedTargets = new Set();
+    this.giveUpVotes = new Set();
     this.target = null;
     this.phase = 'idle'; // 'play' | 'reveal' | 'over'
     this.turnIdx = -1;
@@ -240,6 +241,7 @@ export class KimBuGame extends EventEmitter {
 
     this.roundNo++;
     this.roundTurnNo = 0;
+    this.giveUpVotes.clear();
     this.turnIdx = ((this.roundNo - 1) % this.order.length) - 1; // her turda ilk başlayan oyuncu adil olarak döner
     this.clues = buildClueBank(this.db, this.pool, this.rng); // her turda farklı hoca, kulüp, takım arkadaşı ve kariyer soruları
     const avail = this.pool.filter((p) => !this.usedTargets.has(p.i));
@@ -249,10 +251,26 @@ export class KimBuGame extends EventEmitter {
 
     for (const p of this.players.values()) {
       p.asked = [];
+      p.hints = [];
       p.candidates = [...this.pool];
       p.wrongFids = new Set();
       p.quotaLeft = this.quota;
     }
+
+    // Yarı kotada (mevki + doğum yılı) ve son 2 hak kalınca (uyruk + kulüp) açılacak kilit ipuçları
+    const t = this.target;
+    const posNames = (this.db.byType?.pos || []).filter((c) => c && this.db.matches(t, c)).map((c) => c.name);
+    const s1Text = [posNames.join(' / ') || null, t.by ? `${t.by} doğumlu` : null].filter(Boolean).join(' · ');
+    const natCat = (this.db.byType?.nat || []).find((c) => c && c.idx === t.nats?.[0]);
+    const clubCats = (t.clubs || []).map((ci) => (this.db.byType?.club || []).find((c) => c && c.idx === ci)).filter(Boolean);
+    const knownClubs = clubCats.filter((c) => c.tier === 'k');
+    const cPool = knownClubs.length ? knownClubs : clubCats;
+    const clubCat = cPool.length ? cPool[Math.floor(this.rng() * cPool.length)] : null;
+    const s2Text = [natCat?.name, clubCat ? `${clubCat.loc || clubCat.name} oynadı` : null].filter(Boolean).join(' · ');
+    this.roundHints = {
+      s1: s1Text ? { text: s1Text, filter: (p) => (!t.pos || (p.pos & t.pos) !== 0) && (!t.by || p.by === t.by) } : null,
+      s2: s2Text ? { text: s2Text, filter: (p) => (!natCat || p.nats.includes(natCat.idx)) && (!clubCat || p.clubs.includes(clubCat.idx)) } : null,
+    };
     this.lastRound = null;
     this.revealEndsAt = null;
     this.phase = 'play';
@@ -320,6 +338,19 @@ export class KimBuGame extends EventEmitter {
       remaining: me.candidates.length,
     };
     me.asked.push(entry);
+
+    // Aşama 1: yarı kotaya gelince (mevki + doğum yılı)
+    if (this.roundHints?.s1 && me.asked.length >= Math.ceil(this.quota / 2) && !me.hints.some((h) => h.stage === 1)) {
+      me.hints.push({ stage: 1, text: this.roundHints.s1.text });
+      me.candidates = me.candidates.filter(this.roundHints.s1.filter);
+    }
+    // Aşama 2: son 2 hak kalınca (uyruk + kulüp)
+    if (this.roundHints?.s2 && me.quotaLeft <= 2 && !me.hints.some((h) => h.stage === 2)) {
+      me.hints.push({ stage: 2, text: this.roundHints.s2.text });
+      me.candidates = me.candidates.filter(this.roundHints.s2.filter);
+    }
+    entry.remaining = me.candidates.length;
+
     this.pushLog({ kind: 'clue', pid });
     this.advance();
     return { ok: true, clue: entry };
@@ -352,10 +383,27 @@ export class KimBuGame extends EventEmitter {
     return { ok: true, correct: false, reasons: [`${player.name} değildi — sıra rakibe geçti.`] };
   }
 
+  /** Turu bitirme (pes etme) oyu verir / geri alır; tüm aktif oyuncular onaylayınca tur açılır. */
   pass(pid) {
-    const err = this.checkTurn(pid);
-    if (err) return { ok: false, error: err };
-    return { ok: false, error: 'Soru sor ya da tahmin yap.' };
+    if (this.over || this.phase !== 'play') return { ok: false, error: 'Şu an aktif bir tur yok.' };
+    const p = this.players.get(pid);
+    if (!p || p.left || p.bot) return { ok: false, error: 'Bu maçta değilsin.' };
+
+    if (this.giveUpVotes.has(pid)) {
+      this.giveUpVotes.delete(pid);
+      this.changed();
+      return { ok: true, voted: false };
+    }
+
+    this.giveUpVotes.add(pid);
+    this.pushLog({ kind: 'giveup', pid });
+    const humans = this.active().filter((x) => !x.bot);
+    if (humans.length > 0 && humans.every((x) => this.giveUpVotes.has(x.pid))) {
+      this.finishRound(null, 0);
+      return { ok: true, voted: true, ended: true };
+    }
+    this.changed();
+    return { ok: true, voted: true, ended: false };
   }
 
   finishRound(winnerPid, pts = 0) {
@@ -395,9 +443,14 @@ export class KimBuGame extends EventEmitter {
     const p = this.players.get(pid);
     if (!p || p.left || this.over) return;
     p.left = true;
+    this.giveUpVotes.delete(pid);
     this.pushLog({ kind: 'left', pid });
     if (this.active().length < 2) return this.end('forfeit');
-    if (this.phase === 'play' && this.turn?.pid === pid) return this.advance();
+    if (this.phase === 'play') {
+      const humans = this.active().filter((x) => !x.bot);
+      if (humans.length > 0 && humans.every((x) => this.giveUpVotes.has(x.pid))) return this.finishRound(null, 0);
+      if (this.turn?.pid === pid) return this.advance();
+    }
     this.changed();
   }
 
@@ -469,7 +522,10 @@ export class KimBuGame extends EventEmitter {
       myQuotaLeft: me ? me.quotaLeft : 0,
       poolSize: this.pool.length,
       myAsked: me ? me.asked : [],
+      myHints: me ? me.hints : [],
       clues: this.clues.map((c, idx) => ({ idx, group: c.group, q: c.q, asked: askedSet.has(idx) })),
+      giveUpVotes: [...this.giveUpVotes],
+      giveUpNeed: this.active().filter((x) => !x.bot).length,
       order: this.order,
       players: [...this.players.values()].map((p) => ({
         pid: p.pid, nick: p.nick, color: p.color, bot: p.bot, level: p.level, left: p.left, online: p.online,

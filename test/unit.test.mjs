@@ -603,41 +603,67 @@ test('kim bu: gizli soru kotası, kişisel ipucu, sınırsız tahmin ve doğruda
       { pid: 'p2', nick: 'P2', color: 'red' },
     ],
   });
-  k.start();
-  assert.equal(k.phase, 'play');
-  const first = k.turn.pid;
-  const second = k.order.find((x) => x !== first);
+  try {
+    k.start();
+    assert.equal(k.phase, 'play');
+    const first = k.turn.pid;
+    const second = k.order.find((x) => x !== first);
 
-  // İlk oyuncu soru sorar → kotası 5'e düşer, yalnız kendi snapshot'ında görünür, sıra geçer
-  const s = k.select(first, 0);
-  assert.equal(s.ok, true);
-  assert.equal(k.snapshot(first).myQuotaLeft, 5);
-  assert.equal(k.snapshot(first).myAsked.length, 1);
-  assert.equal(k.snapshot(second).myAsked.length, 0);
-  assert.equal(k.snapshot(second).myQuotaLeft, 6);
-  assert.equal(k.turn.pid, second);
+    // İlk oyuncu soru sorar → kotası 5'e düşer, yalnız kendi snapshot'ında görünür, sıra geçer
+    const s = k.select(first, 0);
+    assert.equal(s.ok, true);
+    assert.equal(k.snapshot(first).myQuotaLeft, 5);
+    assert.equal(k.snapshot(first).myAsked.length, 1);
+    assert.equal(k.snapshot(second).myAsked.length, 0);
+    assert.equal(k.snapshot(second).myQuotaLeft, 6);
+    assert.equal(k.turn.pid, second);
 
-  // İkinci oyuncu yanlış tahmin yapar → elenmez, sıra ilk oyuncuya geçer, sonraki turda yine oynayabilir
-  const wrongCand = k.pool.find((p) => p.i !== k.target.i);
-  const w = k.answer(second, 0, wrongCand.i);
-  assert.equal(w.ok, true);
-  assert.equal(w.correct, false);
-  assert.equal(k.turn.pid, first);
+    // İkinci oyuncu yanlış tahmin yapar → elenmez, sıra ilk oyuncuya geçer, sonraki turda yine oynayabilir
+    const wrongCand = k.pool.find((p) => p.i !== k.target.i);
+    const w = k.answer(second, 0, wrongCand.i);
+    assert.equal(w.ok, true);
+    assert.equal(w.correct, false);
+    assert.equal(k.turn.pid, first);
 
-  // İlk oyuncu tekrar soru sormak yerine başka bir soru seçer → sıra tekrar ikinciye geçer
-  assert.equal(k.select(first, 1).ok, true);
-  assert.equal(k.turn.pid, second);
+    // İlk oyuncu 2. soruyu sorar → sıra ikinciye geçer
+    assert.equal(k.select(first, 1).ok, true);
+    assert.equal(k.turn.pid, second);
 
-  // İkinci oyuncu bu kez doğru tahmin yapar → raundu kazanır (soru sormadığı için tam 130 puan)
-  const win = k.answer(second, 0, k.target.i);
-  assert.equal(win.ok, true);
-  assert.equal(win.correct, true);
-  assert.equal(win.pts, 130);
-  assert.equal(k.phase, 'reveal');
-  k.end('done');
-  assert.equal(k.over, true);
-  assert.deepEqual(k.result.winners, [second]);
-  k.dispose();
+    // İlk oyuncu 3. soruyu (6 hakta yarı kota) ve 4. soruyu (son 2 hak) sorunca kendi kilit ipuçları açılır (baş harf açılmaz)
+    const wrongCand2 = k.pool.find((p) => p.i !== k.target.i && p.i !== wrongCand.i);
+    assert.equal(k.answer(second, 0, wrongCand2.i).ok, true);
+    assert.equal(k.select(first, 2).ok, true);
+    assert.equal(k.snapshot(first).myHints.length, 1);
+    assert.equal(k.snapshot(second).myHints.length, 0);
+
+    const wrongCand3 = k.pool.find((p) => p.i !== k.target.i && p.i !== wrongCand.i && p.i !== wrongCand2.i);
+    assert.equal(k.answer(second, 0, wrongCand3.i).ok, true);
+    assert.equal(k.select(first, 3).ok, true);
+    assert.equal(k.snapshot(first).myHints.length, 2);
+    assert.equal(k.snapshot(second).myHints.length, 0);
+
+    const wrongCand4 = k.pool.find((p) => p.i !== k.target.i && p.i !== wrongCand.i && p.i !== wrongCand2.i && p.i !== wrongCand3.i);
+    assert.equal(k.answer(second, 0, wrongCand4.i).ok, true);
+    assert.equal(k.select(first, 4).ok, true);
+    assert.equal(k.snapshot(first).myHints.length, 2); // 3. aşama yok, hâlâ 2 ipucu!
+
+    const wrongCand5 = k.pool.find((p) => p.i !== k.target.i && p.i !== wrongCand.i && p.i !== wrongCand2.i && p.i !== wrongCand3.i && p.i !== wrongCand4.i);
+    assert.equal(k.answer(second, 0, wrongCand5.i).ok, true);
+    assert.equal(k.select(first, 5).ok, true);
+    assert.equal(k.snapshot(first).myHints.length, 2); // kota bitince de 2 ipucu!
+
+    // İkinci oyuncu bu kez doğru tahmin yapar → raundu kazanır (soru sormadığı için tam 130 puan)
+    const win = k.answer(second, 0, k.target.i);
+    assert.equal(win.ok, true);
+    assert.equal(win.correct, true);
+    assert.equal(win.pts, 130);
+    assert.equal(k.phase, 'reveal');
+    k.end('done');
+    assert.equal(k.over, true);
+    assert.deepEqual(k.result.winners, [second]);
+  } finally {
+    k.dispose();
+  }
 });
 
 test('adil sıra dönüşü: maçlar ve turlar arasında ilk başlayan oyuncu döner', () => {
@@ -659,5 +685,12 @@ test('adil sıra dönüşü: maçlar ve turlar arasında ilk başlayan oyuncu d�
   kb.answer('p1', 0, kb.target.i); // 1. turu p1 bitirir -> normalde sonraki tur kimin sırası olursa olsun 2. turu p2 başlatmalı
   kb.startRound();
   assert.equal(kb.turn.pid, 'p2');
+
+  // Turu bitir oyu: 1/2 onayda tur bitmez, 2/2 onayda hedef açılıp reveal'a geçer
+  assert.deepEqual(kb.pass('p1'), { ok: true, voted: true, ended: false });
+  assert.equal(kb.phase, 'play');
+  assert.deepEqual(kb.pass('p2'), { ok: true, voted: true, ended: true });
+  assert.equal(kb.phase, 'reveal');
+  assert.equal(kb.lastRound.winner, null);
   kb.dispose();
 });

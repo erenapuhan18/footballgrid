@@ -27,6 +27,7 @@ export function KimBuScreen(ctx) {
   let seq = 0;
   let submitting = false;
   let lastRoundNo = 0;
+  let lastHintCount = 0;
 
   const player = (pid) => g.players.find((p) => p.pid === pid);
 
@@ -47,9 +48,11 @@ export function KimBuScreen(ctx) {
   const quotaBadge = h('span', { class: 'kb-cands' });
   const candBadge = h('span', { class: 'kb-cands' });
   const askedBox = h('div', { class: 'kb-asked' });
+  const giveUpBtn = h('button', { class: 'btn small ghost kb-giveup', hidden: true, on: { click: toggleGiveUp } }, '🏳️ Turu bitir');
   const clueBoard = h('div', { class: 'card kb-board' },
     h('div', { class: 'kb-top' }, h('span', { class: 'label' }, 'SENİN İPUÇLARIN'), h('div', { class: 'kb-badges' }, quotaBadge, candBadge)),
-    askedBox);
+    askedBox,
+    giveUpBtn);
 
   /* ── Tur sonu kartı */
   const revealBox = h('div', { class: 'card kb-reveal', hidden: true });
@@ -152,6 +155,15 @@ export function KimBuScreen(ctx) {
     }
   }
 
+  async function toggleGiveUp() {
+    if (g.over || g.phase !== 'play') return;
+    try {
+      await net.request('game/pass');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
   async function openCard(fid) {
     try {
       const r = await net.request('player/card', { fid });
@@ -176,6 +188,7 @@ export function KimBuScreen(ctx) {
       case 'clue': return `🔍 ${e.nick} bir soru sordu`;
       case 'found': return `🎯 ${e.nick} bildi: ${e.name} (+${e.pts})`;
       case 'miss': return `❌ ${e.nick} tahmin yaptı · tutmadı`;
+      case 'giveup': return `🏳️ ${e.nick} turu bitirmeye onay verdi`;
       case 'timeout': return `⏱ ${e.nick}: süre doldu`;
       case 'left': return `🚪 ${e.nick} maçtan ayrıldı`;
       default: return '';
@@ -252,8 +265,14 @@ export function KimBuScreen(ctx) {
 
     if (g.roundNo !== lastRoundNo) {
       lastRoundNo = g.roundNo;
+      lastHintCount = 0;
       input.value = '';
       renderSugg([]);
+    }
+    const hints = g.myHints || [];
+    if (hints.length > lastHintCount) {
+      lastHintCount = hints.length;
+      toast(`💡 Ekstra ipucu açıldı: ${hints[hints.length - 1].text}`, 'info', 3500);
     }
 
     roundLabel.textContent = g.over ? 'MAÇ BİTTİ' : `TUR ${g.roundNo}/${g.totalRounds}`;
@@ -279,11 +298,27 @@ export function KimBuScreen(ctx) {
 
     quotaBadge.textContent = `Soru hakkın: ${g.myQuotaLeft}/${g.quota}`;
     candBadge.textContent = `Olası: ${g.myCandidatesCount}/${g.poolSize}`;
-    if (g.myAsked?.length) {
-      askedBox.replaceChildren(...g.myAsked.map((a) =>
-        h('span', { class: `kb-chip ${a.yes ? 'yes' : 'no'}` }, a.yes ? '✓ ' : '✗ ', a.text)));
+    if (g.myAsked?.length || hints.length) {
+      askedBox.replaceChildren(
+        ...hints.map((x) => h('span', { class: 'kb-chip auto' }, '💡 ', x.text)),
+        ...(g.myAsked || []).map((a) => h('span', { class: `kb-chip ${a.yes ? 'yes' : 'no'}` }, a.yes ? '✓ ' : '✗ ', a.text)),
+      );
     } else {
-      askedBox.replaceChildren(h('p', { class: 'hint' }, 'Henüz soru sormadın — cevapları yalnız sen görürsün!'));
+      askedBox.replaceChildren(h('p', { class: 'hint' }, `Henüz soru sormadın — ${Math.ceil(g.quota / 2)}. soruda mevki/yıl, son 2 hakta uyruk/kulüp ipucu açılır!`));
+    }
+
+    const canVote = !g.over && g.phase === 'play' && !!meP && !meP.left;
+    giveUpBtn.hidden = !canVote;
+    if (canVote) {
+      const votes = g.giveUpVotes || [];
+      const voted = votes.includes(my);
+      const need = g.giveUpNeed || 1;
+      giveUpBtn.classList.toggle('voted', voted);
+      giveUpBtn.textContent = voted
+        ? `🏳️ Onay verdin (${votes.length}/${need}) · İptal et`
+        : votes.length
+          ? `🏳️ Turu bitir (${votes.length}/${need} onay)`
+          : need > 1 ? `🏳️ Bilemedik · Turu bitir (0/${need})` : '🏳️ Bilemedim · Turu bitir';
     }
 
     if (g.phase === 'reveal' && g.lastRound && !g.over) {
